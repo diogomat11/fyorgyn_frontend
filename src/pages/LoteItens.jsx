@@ -152,6 +152,36 @@ export default function LoteItens() {
         return map;
     }, [itensLote, isAmilLote]);
 
+    // Detecta Risco de Glosa: LINHA DUPLICADA na mesma guia — 2+ itens do
+    // MESMO procedimento na MESMA data/horário (ex.: lote 309, guia 540044789
+    // 2× 60102080 em 23/11 13:00 com profissionais do portal distintos).
+    // Procedimentos DIFERENTES na mesma guia (guia multi-procedimento) e o
+    // mesmo procedimento em dias/horas diferentes NÃO contam.
+    const linhasDuplicadasMap = useMemo(() => {
+        const counts = {};
+        if (!isAmilLote) return counts;
+        itensLote.forEach(it => {
+            const guiaKey = (it.senha || '').trim() || it.Guia;
+            const proc = (it.cod_procedimento_fat || '').trim();
+            const dt = (it.dataRealizacao || '').split('T')[0];
+            const hIni = (it.hora_inicio || '').trim();
+            if (guiaKey && proc && dt && hIni) {
+                const key = `${guiaKey}__${proc}__${dt}__${hIni}`;
+                counts[key] = (counts[key] || 0) + 1;
+            }
+        });
+        return counts;
+    }, [itensLote, isAmilLote]);
+
+    const getLinhaDuplicadaCount = (it) => {
+        const guiaKey = (it.senha || '').trim() || it.Guia;
+        const proc = (it.cod_procedimento_fat || '').trim();
+        const dt = (it.dataRealizacao || '').split('T')[0];
+        const hIni = (it.hora_inicio || '').trim();
+        if (!guiaKey || !proc || !dt || !hIni) return 0;
+        return linhasDuplicadasMap[`${guiaKey}__${proc}__${dt}__${hIni}`] || 0;
+    };
+
     const getConflitoCount = (it) => {
         const profKey = it.id_corpo_clinico || it.profissional_nome;
         const dt = (it.dataRealizacao || '').split('T')[0];
@@ -220,6 +250,10 @@ export default function LoteItens() {
         const guiasDaSenha = senhaVal ? senhasDuplicadasMap[senhaVal] : null;
         if (guiasDaSenha && guiasDaSenha.size > 1) {
             senha.push(`Senha usada em ${guiasDaSenha.size} guias deste lote (senha deve ser única)`);
+        }
+        const linhaDuplicada = getLinhaDuplicadaCount(it);
+        if (linhaDuplicada > 1) {
+            senha.push(`Linha duplicada: mesmo procedimento/data/horário ${linhaDuplicada}x nesta guia`);
         }
 
         const todos = Array.from(new Set([...data, ...profissional, ...horaIni, ...horaFim, ...codFat, ...senha]));
