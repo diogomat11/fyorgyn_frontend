@@ -3,6 +3,7 @@ import api from '../services/api';
 import Pagination from '../components/Pagination';
 import { Download, Filter, X, Calendar, Clock, Plus, Printer, Activity, CheckCircle, XCircle, ShieldCheck, ShieldAlert, ShieldOff, Check, Info, AlertTriangle, SearchCheck } from 'lucide-react';
 import { formatDate, formatDateTime } from '../utils/formatters';
+import { fetchAllCarteirinhas } from '../utils/fetchAllCarteirinhas';
 import SearchableSelect from '../components/SearchableSelect';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -102,15 +103,30 @@ export default function BaseGuias() {
     const navigate = useNavigate();
 
     const [stats, setStats] = useState(null);
+    const statsSeqRef = useRef(0);
 
     const fetchStats = async () => {
+        const seq = ++statsSeqRef.current;
         try {
             const params = {};
-            if (filters.id_convenio) {
-                params.id_convenio = parseInt(filters.id_convenio);
+            if (filters.id_convenio) params.id_convenio = parseInt(filters.id_convenio);
+            if (filters.carteirinha_id && filters.carteirinha_id !== "") {
+                params.carteirinha_id = parseInt(filters.carteirinha_id);
             }
+            if (filters.senha) params.senha = filters.senha;
+            if (filters.codigo_terapia) params.codigo_terapia = filters.codigo_terapia;
+            if (filters.guia) params.guia = filters.guia;
+            if (filters.created_at_start) params.created_at_start = filters.created_at_start;
+            if (filters.created_at_end) params.created_at_end = filters.created_at_end;
+            if (filters.data_solicitacao_start) params.data_solicitacao_start = filters.data_solicitacao_start;
+            if (filters.data_solicitacao_end) params.data_solicitacao_end = filters.data_solicitacao_end;
+            if (filters.data_autorizacao_start) params.data_autorizacao_start = filters.data_autorizacao_start;
+            if (filters.data_autorizacao_end) params.data_autorizacao_end = filters.data_autorizacao_end;
+
             const res = await api.get('/dashboard/stats', { params });
-            setStats(res.data);
+            if (seq === statsSeqRef.current) {
+                setStats(res.data);
+            }
         } catch (error) {
             console.error("Error fetching dashboard stats in BaseGuias", error);
         }
@@ -148,47 +164,65 @@ export default function BaseGuias() {
 
     const [sortConfig, setSortConfig] = useState({ key: 'created_at', direction: 'desc' });
 
+    const carteirinhasById = React.useMemo(() => {
+        const map = new Map();
+        for (const c of carteirinhas) {
+            map.set(c.id, c);
+        }
+        return map;
+    }, [carteirinhas]);
+
     const carteirinhasOptions = React.useMemo(() => {
-        const mapped = carteirinhas.map(c => ({
+        // Label com nome + número: o SearchableSelect filtra por label/value,
+        // então incluir a carteirinha permite buscar também pelo número.
+        const filtered = filters.id_convenio
+            ? carteirinhas.filter(c => Number(c.id_convenio) === Number(filters.id_convenio))
+            : carteirinhas;
+        const mapped = filtered.map(c => ({
             value: c.id,
-            label: c.paciente ? c.paciente : c.carteirinha,
+            label: c.paciente
+                ? (c.carteirinha ? `${c.paciente} (${c.carteirinha})` : c.paciente)
+                : (c.carteirinha || `Carteirinha #${c.id}`),
             id_convenio: c.id_convenio
         }));
-        if (filters.id_convenio) {
-            return mapped.filter(c => c.id_convenio === parseInt(filters.id_convenio));
-        }
         return [{ value: '', label: 'Todos os Pacientes' }, ...mapped];
     }, [carteirinhas, filters.id_convenio]);
 
     useEffect(() => {
-        api.get('/carteirinhas/?limit=1000').then(res => {
-            setCarteirinhas(res.data.data || res.data);
-        }).catch(console.error);
+        // Busca paginada até o total: um único GET limit=1000 cortava a lista
+        // alfabeticamente e pacientes depois do corte (ex.: "YAN...") sumiam do
+        // filtro e das linhas (⚠ "Sem carteirinha" falso).
+        fetchAllCarteirinhas().then(setCarteirinhas).catch(console.error);
 
         api.get('/convenios/').then(res => {
             setConvenios(res.data);
         }).catch(console.error);
     }, []);
 
-    // Reset de paginação para a página 1 ao alterar aba ou rota
+    // Reset de paginação e limpa dados obsoletos ao alterar aba ou rota
     useEffect(() => {
         setPage(1);
+        setGuias([]);
+        setTotalItems(0);
     }, [activeTab, location.pathname]);
 
     useEffect(() => {
         fetchGuias();
     }, [page, pageSize, filters, activeTab]);
 
-    // Mantém a versão atual do fetchGuias para callbacks/timers: evita que um
-    // interval criado antes de o usuário trocar filtros refaça o fetch com
-    // filtros antigos (closure obsoleta).
+    // Controla concorrência entre requisições: ao trocar de aba (autorizadas ->
+    // solicitacoes) ou mudar filtro de paciente, cancela a requisição anterior
+    // e ignora respostas obsoletas para evitar que dados antigos sobrescrevam a aba atual.
     const fetchGuiasRef = useRef(null);
+    const fetchAbortRef = useRef(null);
+    const fetchSeqRef = useRef(0);
     // Polling curto aberto após criar job pela célula de observações
     // (justificativa OP15 / reimportação OP11): o job leva ~20-60s para
     // atualizar o status via webhook e a lista não tem polling próprio.
     const autoRefreshRef = useRef(null);
     useEffect(() => () => {
         if (autoRefreshRef.current) clearInterval(autoRefreshRef.current);
+        if (fetchAbortRef.current) fetchAbortRef.current.abort();
     }, []);
 
     const handleJobCreated = () => {
@@ -206,6 +240,13 @@ export default function BaseGuias() {
     };
 
     const fetchGuias = async (silent = false) => {
+        if (fetchAbortRef.current) {
+            fetchAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
+        const reqSeq = ++fetchSeqRef.current;
+
         if (!silent) setLoading(true);
         try {
             const params = {
@@ -235,7 +276,8 @@ export default function BaseGuias() {
                 params.id_convenio = parseInt(filters.id_convenio);
             }
 
-            const res = await api.get('/guias/', { params });
+            const res = await api.get('/guias/', { params, signal: controller.signal });
+            if (reqSeq !== fetchSeqRef.current) return;
 
             if (res.data.data) {
                 setGuias(res.data.data);
@@ -246,9 +288,18 @@ export default function BaseGuias() {
             }
             fetchStats();
         } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
+                return;
+            }
             console.error("Error fetching guias", error);
+            if (reqSeq === fetchSeqRef.current) {
+                setGuias([]);
+                setTotalItems(0);
+            }
         } finally {
-            if (!silent) setLoading(false);
+            if (!silent && reqSeq === fetchSeqRef.current) {
+                setLoading(false);
+            }
         }
     };
     fetchGuiasRef.current = fetchGuias;
@@ -305,6 +356,11 @@ export default function BaseGuias() {
             if (activeTab === 'solicitacoes') {
                 if (filters.data_solicitacao_start) params.data_solicitacao_start = filters.data_solicitacao_start;
                 if (filters.data_solicitacao_end) params.data_solicitacao_end = filters.data_solicitacao_end;
+            }
+            if (activeTab === 'autorizadas') {
+                if (filters.data_autorizacao_start) params.data_autorizacao_start = filters.data_autorizacao_start;
+                if (filters.data_autorizacao_end) params.data_autorizacao_end = filters.data_autorizacao_end;
+                if (filters.guia) params.guia = filters.guia;
             }
             if (filters.carteirinha_id) params.carteirinha_id = filters.carteirinha_id;
             if (filters.id_convenio) params.id_convenio = filters.id_convenio;
@@ -491,7 +547,7 @@ export default function BaseGuias() {
                         <Select
                             value={filters.id_convenio}
                             onChange={(e) => {
-                                setFilters({ ...filters, id_convenio: e.target.value });
+                                setFilters({ ...filters, id_convenio: e.target.value, carteirinha_id: '' });
                                 setPage(1);
                             }}
                         >
@@ -685,7 +741,7 @@ export default function BaseGuias() {
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {sortedGuias.map(g => {
-                                    const paciente = carteirinhas.find(c => c.id === g.carteirinha_id);
+                                    const paciente = carteirinhasById.get(g.carteirinha_id);
                                     const statusUpper = g.status_guia?.toUpperCase() || '';
                                     const isSuccessStatus = statusUpper.includes('AUTORIZAD') || statusUpper.includes('LIBERAD');
                                     return (
@@ -700,7 +756,7 @@ export default function BaseGuias() {
                                                         <Printer size={16} />
                                                     </button>
                                                 )}
-                                                {activeTab === 'solicitacoes' && g.id_convenio === 6 && (
+                                                {activeTab === 'solicitacoes' && (g.id_convenio === 6 || g.id_convenio === 16) && (
                                                     <SolicitacaoObservacoesCell
                                                         solicitacao={g}
                                                         onJobCreated={handleJobCreated}
@@ -710,7 +766,12 @@ export default function BaseGuias() {
                                             <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">{formatDateTime(g.created_at)}</td>
                                             <td className="px-6 py-4 text-sm text-text-primary whitespace-nowrap">
                                                 {(() => {
-                                                    const numCarteirinha = paciente?.carteirinha || g.carteirinha || g.carteirinha_num;
+                                                    // Fonte primária: carteirinha_numero devolvido pelo backend
+                                                    // (join por carteirinha_id na própria query de guias/solicitações).
+                                                    // O lookup local em `carteirinhas` é só fallback — dependia de uma
+                                                    // lista truncada e exibia ⚠ "Sem carteirinha cadastrada" para
+                                                    // pacientes que TEM carteirinha (ex.: YAN LOURENCO GOMES).
+                                                    const numCarteirinha = g.carteirinha_numero || paciente?.carteirinha || g.carteirinha || g.carteirinha_num;
                                                     return (
                                                         <div className="flex items-center gap-1.5 relative group">
                                                             <span>{g.nome_paciente || '—'}</span>

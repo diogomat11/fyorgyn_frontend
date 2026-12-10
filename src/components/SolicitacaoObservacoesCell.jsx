@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { MessageSquareText, Plus, RefreshCw, X, Send, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { MessageSquareText, Paperclip, Plus, RefreshCw, X, Send, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
 import Button from './ui/Button';
+import SolicitacaoAnexosPanel from './SolicitacaoAnexosPanel';
 import api from '../services/api';
 import { formatDateTime } from '../utils/formatters';
 
@@ -21,7 +22,7 @@ import { formatDateTime } from '../utils/formatters';
 const POPOVER_W = 380;
 // Altura estimada de cada painel (cabeçalho + conteúdo), usada para decidir
 // se há espaço para abrir abaixo do ícone ou se deve abrir para cima.
-const PANEL_H = { historico: 380, nova: 300 };
+const PANEL_H = { historico: 380, nova: 300, anexos: 420 };
 
 // O portal devolve a observação com <br>; converte para quebras de linha reais
 const observacaoParaTexto = (html) =>
@@ -42,7 +43,17 @@ export default function SolicitacaoObservacoesCell({ solicitacao, onJobCreated }
     const historico = Array.isArray(solicitacao.historico_observacoes)
         ? solicitacao.historico_observacoes
         : [];
-    const isJobRow = String(solicitacao.id || '').startsWith('job-');
+    const anexosGuia = Array.isArray(solicitacao.anexos_guia)
+        ? solicitacao.anexos_guia
+        : [];
+    const statusLower = String(solicitacao.status_guia || solicitacao.status_solicitacao || '').toLowerCase();
+    const podeEditarAnexos =
+        !statusLower.includes('negad') &&
+        !statusLower.includes('cancelad') &&
+        !statusLower.includes('autorizad') &&
+        !statusLower.includes('liberad');
+    const isCaesan = solicitacao.id_convenio === 16;
+    const isJobRow = String(solicitacao.id || '').startsWith('job-') || String(solicitacao.guia || '').startsWith('Solicitação #');
     const guia = solicitacao.guia && !isJobRow ? solicitacao.guia : null;
 
     const criarJob = async (payload) => {
@@ -84,15 +95,19 @@ export default function SolicitacaoObservacoesCell({ solicitacao, onJobCreated }
                 type: 'single',
                 carteirinha_ids: null,
                 id_convenio: solicitacao.id_convenio,
-                rotina: '11',
+                rotina: isCaesan ? 'op2_consultar_guia' : '11',
                 params: JSON.stringify({ guia: solicitacao.guia })
             });
             setRefreshOk(true);
             setTimeout(() => setRefreshOk(false), 3000);
         } catch (e) {
-            const detail = e?.response?.data?.detail || 'Falha ao criar o job de importação.';
+            const detail = e?.response?.data?.detail || 'Falha ao criar o job de consulta/importação.';
             setFeedback({ tipo: 'erro', msg: detail });
-            setOpenPanel('nova');
+            if (!isCaesan) {
+                setOpenPanel('nova');
+            } else {
+                alert(detail);
+            }
         } finally {
             setEnviando(false);
         }
@@ -151,35 +166,53 @@ export default function SolicitacaoObservacoesCell({ solicitacao, onJobCreated }
 
     return (
         <div ref={anchorRef} className="relative flex items-center gap-1">
-            {/* Histórico de observações */}
-            <button
-                onClick={() => togglePanel('historico')}
-                className="relative p-1 hover:text-primary transition-colors"
-                title="Histórico de Observações"
-            >
-                <MessageSquareText size={16} className={historico.length ? 'text-amber-400' : 'text-text-secondary'} />
-                {historico.length > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-amber-500 text-slate-950 text-[9px] font-bold rounded-full min-w-[14px] h-[14px] flex items-center justify-center px-0.5">
-                        {historico.length}
-                    </span>
-                )}
-            </button>
+            {!isCaesan && (
+                <>
+                    {/* Histórico de observações */}
+                    <button
+                        onClick={() => togglePanel('historico')}
+                        className="relative p-1 hover:text-primary transition-colors"
+                        title="Histórico de Observações"
+                    >
+                        <MessageSquareText size={16} className={historico.length ? 'text-amber-400' : 'text-text-secondary'} />
+                        {historico.length > 0 && (
+                            <span className="absolute -top-1 -right-1 bg-amber-500 text-slate-950 text-[9px] font-bold rounded-full min-w-[14px] h-[14px] flex items-center justify-center px-0.5">
+                                {historico.length}
+                            </span>
+                        )}
+                    </button>
 
-            {/* Nova observação / justificativa */}
-            <button
-                onClick={() => togglePanel('nova')}
-                className="p-1 hover:text-primary transition-colors"
-                title="Enviar Justificativa / Observação"
-            >
-                <Plus size={16} />
-            </button>
+                    {/* Anexos da guia */}
+                    <button
+                        onClick={() => togglePanel('anexos')}
+                        className="relative p-1 hover:text-primary transition-colors"
+                        title="Anexos da Guia"
+                    >
+                        <Paperclip size={16} className={anexosGuia.length ? 'text-indigo-400' : 'text-text-secondary'} />
+                        {anexosGuia.length > 0 && (
+                            <span className="absolute -top-1 -right-1 bg-indigo-500 text-white text-[9px] font-bold rounded-full min-w-[14px] h-[14px] flex items-center justify-center px-0.5">
+                                {anexosGuia.length}
+                            </span>
+                        )}
+                    </button>
 
-            {/* Atualizar guia (OP11) */}
+                    {/* Nova observação / justificativa */}
+                    <button
+                        onClick={() => togglePanel('nova')}
+                        className="p-1 hover:text-primary transition-colors"
+                        title="Enviar Justificativa / Observação"
+                    >
+                        <Plus size={16} />
+                    </button>
+                </>
+            )}
+
+            {/* Atualizar / Sincronizar guia */}
             <button
                 onClick={handleAtualizarGuia}
                 disabled={enviando}
                 className="p-1 hover:text-primary transition-colors disabled:opacity-50"
-                title="Atualizar status da guia (importação OP11)"
+                title={isCaesan ? "Sincronizar status da guia (OP2 Consultar Guia)" : "Atualizar status da guia (importação OP11)"}
             >
                 {refreshOk
                     ? <CheckCircle2 size={16} className="text-emerald-400" />
@@ -196,7 +229,11 @@ export default function SolicitacaoObservacoesCell({ solicitacao, onJobCreated }
                         <div className="px-4 py-3 border-b border-border flex items-center justify-between bg-slate-800/80">
                             <div>
                                 <h3 className="text-sm font-bold text-text-primary">
-                                    {openPanel === 'historico' ? 'Histórico de Observações' : 'Enviar Justificativa'}
+                                    {openPanel === 'historico'
+                                        ? 'Histórico de Observações'
+                                        : openPanel === 'anexos'
+                                            ? 'Anexos da Guia'
+                                            : 'Enviar Justificativa'}
                                 </h3>
                                 <p className="text-[10px] text-text-secondary truncate max-w-[240px]">
                                     Guia {solicitacao.guia}
@@ -207,7 +244,14 @@ export default function SolicitacaoObservacoesCell({ solicitacao, onJobCreated }
                             </button>
                         </div>
 
-                        {openPanel === 'historico' ? (
+                        {openPanel === 'anexos' ? (
+                            <SolicitacaoAnexosPanel
+                                solicitacao={solicitacao}
+                                podeEditar={podeEditarAnexos}
+                                onJobCreated={onJobCreated}
+                                onClose={fecharPanel}
+                            />
+                        ) : openPanel === 'historico' ? (
                             <div className="p-4 max-h-[320px] overflow-y-auto custom-scrollbar bg-slate-950/50 space-y-3">
                                 {historico.length === 0 ? (
                                     <div className="text-center py-6 border border-dashed border-border rounded-lg text-text-secondary">
