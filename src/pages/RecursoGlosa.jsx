@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Eye, Send, Save, Plus, X, Search, AlertCircle, FileWarning, Paperclip, CheckCircle, Clock, XCircle, FolderOpen, ArrowRight, Upload } from 'lucide-react';
+import { RefreshCw, Eye, Send, Save, Plus, X, Search, AlertCircle, FileWarning, Paperclip, CheckCircle, Clock, XCircle, FolderOpen, ArrowRight, Upload, Lock, Unlock } from 'lucide-react';
 import api from '../services/api';
 import recursoGlosaApi from '../services/recursoGlosa';
 import Button from '../components/ui/Button';
@@ -313,8 +313,9 @@ export default function RecursoGlosa() {
     // Expõe o estado do modal para o polling (sem closures obsoletas)
     itensModalRef.current = { open: showItensModal, lote: selectedLote, reload: loadItens };
 
+    const [desbloqueando, setDesbloqueando] = useState(false);
+
     const toggleSelect = (item) => {
-        if (item.status === STATUS_ENVIADO) return;
         setSelectedIds(prev => {
             const next = new Set(prev);
             next.has(item.id) ? next.delete(item.id) : next.add(item.id);
@@ -322,8 +323,9 @@ export default function RecursoGlosa() {
         });
     };
 
-    const selecionaveisPagina = itens.filter(i => i.status !== STATUS_ENVIADO);
+    const selecionaveisPagina = itens;
     const allPageSelected = selecionaveisPagina.length > 0 && selecionaveisPagina.every(i => selectedIds.has(i.id));
+    const enviadosSelecionados = itens.filter(i => selectedIds.has(i.id) && i.status === STATUS_ENVIADO).length;
 
     const toggleSelectPage = () => {
         setSelectedIds(prev => {
@@ -379,6 +381,13 @@ export default function RecursoGlosa() {
             alert('Selecione ao menos um item na tabela.');
             return;
         }
+        if (!todos) {
+            const editaveisSelecionados = itens.filter(i => selectedIds.has(i.id) && i.status !== STATUS_ENVIADO).length;
+            if (editaveisSelecionados === 0 && enviadosSelecionados > 0) {
+                alert('Os itens selecionados já foram enviados. Desbloqueie-os primeiro para alterar a justificativa.');
+                return;
+            }
+        }
         const alvo = todos ? 'TODOS os itens não enviados do lote' : `${selectedIds.size} item(ns) selecionado(s)`;
         if (!window.confirm(`Aplicar a justificativa a ${alvo}?`)) return;
 
@@ -399,6 +408,38 @@ export default function RecursoGlosa() {
             alert(e.response?.data?.detail || 'Erro ao aplicar justificativa.');
         } finally {
             setSavingJust(false);
+        }
+    };
+
+    // ── Desbloquear itens enviados ──
+    const handleDesbloquear = async ({ itemIds = null, todos = false }) => {
+        const msg = todos
+            ? `Desbloquear TODOS os ${kpis.enviados} item(ns) enviado(s) deste lote para editar justificativa e reenviar?`
+            : itemIds?.length === 1
+                ? 'Desbloquear este item enviado para permitir alterar a justificativa e reenviar?'
+                : `Desbloquear ${enviadosSelecionados} item(ns) enviado(s) selecionado(s) para edição e reenvio?`;
+        if (!window.confirm(msg)) return;
+
+        setDesbloqueando(true);
+        try {
+            const payload = { id_lote: selectedLote.id_lote, todos };
+            if (!todos) payload.item_ids = itemIds;
+            const resp = await recursoGlosaApi.desbloquearItens(payload);
+            alert(`${resp.data?.itens_desbloqueados ?? 0} item(ns) desbloqueado(s) com sucesso.`);
+            if (todos || (itemIds && itemIds.length > 1)) {
+                setSelectedIds(new Set());
+            } else if (itemIds?.length === 1) {
+                setSelectedIds(prev => {
+                    const next = new Set(prev);
+                    next.delete(itemIds[0]);
+                    return next;
+                });
+            }
+            await Promise.all([loadItens(), loadLotes()]);
+        } catch (e) {
+            alert(e.response?.data?.detail || 'Erro ao desbloquear itens.');
+        } finally {
+            setDesbloqueando(false);
         }
     };
 
@@ -563,10 +604,32 @@ export default function RecursoGlosa() {
                                     Protocolo {selectedLote.protocolo || '—'} • Período {fmtDate(selectedLote.data_inicio)} → {fmtDate(selectedLote.data_fim)}
                                 </p>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <Button variant="primary" size="sm" onClick={openJustModal}>
                                     <Plus size={13} /> Definir Justificativa {selectedIds.size > 0 ? `(${selectedIds.size})` : ''}
                                 </Button>
+                                {enviadosSelecionados > 0 && (
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => handleDesbloquear({ itemIds: Array.from(selectedIds) })}
+                                        isLoading={desbloqueando}
+                                        title="Desbloquear itens enviados selecionados"
+                                    >
+                                        <Unlock size={13} /> Desbloquear ({enviadosSelecionados})
+                                    </Button>
+                                )}
+                                {kpis.enviados > 0 && (
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => handleDesbloquear({ todos: true })}
+                                        isLoading={desbloqueando}
+                                        title="Desbloquear todos os itens enviados do lote"
+                                    >
+                                        <Unlock size={13} /> Desbloquear Todos ({kpis.enviados})
+                                    </Button>
+                                )}
                                 <Button variant="success" size="sm" onClick={handleEnviar} isLoading={enviando}>
                                     <Send size={13} /> Enviar Recurso
                                 </Button>
@@ -676,7 +739,6 @@ export default function RecursoGlosa() {
                                             <td className="py-2 px-2">
                                                 <input
                                                     type="checkbox"
-                                                    disabled={item.status === STATUS_ENVIADO}
                                                     checked={selectedIds.has(item.id)}
                                                     onChange={() => toggleSelect(item)}
                                                     className="accent-primary"
@@ -707,7 +769,20 @@ export default function RecursoGlosa() {
                                                 )}
                                             </td>
                                             <td className="py-2 px-2">
-                                                <Badge variant={STATUS_BADGE[item.status] || 'default'}>{item.status}</Badge>
+                                                <div className="flex items-center gap-1.5">
+                                                    <Badge variant={STATUS_BADGE[item.status] || 'default'}>{item.status}</Badge>
+                                                    {item.status === STATUS_ENVIADO && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleDesbloquear({ itemIds: [item.id] })}
+                                                            disabled={desbloqueando}
+                                                            title="Desbloquear item para editar justificativa e reenviar"
+                                                            className="p-1 text-amber-400 hover:text-amber-300 hover:bg-slate-800 rounded transition-colors disabled:opacity-50"
+                                                        >
+                                                            <Lock size={13} />
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                         </tr>
                                     ))}

@@ -20,21 +20,23 @@ export default function SearchableSelect({
 
     // Initial filter on open or options change
     useEffect(() => {
-        // Limit to 1500 items for performance
-        setFilteredOptions(options.slice(0, 1500));
+        // Limit to 3000 items for performance (com a lista completa de
+        // carteirinhas paginada, 1500 escondia pacientes do fim do alfabeto
+        // no dropdown aberto sem busca)
+        setFilteredOptions(options.slice(0, 3000));
     }, [options]);
 
     // Handle search filtering
     useEffect(() => {
         if (!search) {
-            setFilteredOptions(options.slice(0, 1500));
+            setFilteredOptions(options.slice(0, 3000));
             return;
         }
         const lowerSearch = search.toLowerCase();
         const filtered = options.filter(opt =>
             String(opt[labelKey]).toLowerCase().includes(lowerSearch) ||
             String(opt[valueKey]).toLowerCase().includes(lowerSearch)
-        ).slice(0, 1500);
+        ).slice(0, 3000);
         setFilteredOptions(filtered);
     }, [search, options, labelKey, valueKey]);
 

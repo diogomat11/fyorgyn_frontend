@@ -4,14 +4,18 @@ import { Activity, Power, AlertTriangle, Cpu, RefreshCw } from 'lucide-react';
 
 const WorkerStatusBadge = ({ status, lastHeartbeat }) => {
     const getStatusConfig = () => {
+        if (!lastHeartbeat) {
+            return { variant: 'error', icon: Power, label: 'Offline', text: 'text-error' };
+        }
         // Check if offline based on time (if not handled by parent)
         const now = new Date();
-        const lastStr = lastHeartbeat.endsWith('Z') ? lastHeartbeat : `${lastHeartbeat}Z`;
+        const hasTz = /(Z|[+-]\d{2}:\d{2})$/i.test(lastHeartbeat);
+        const lastStr = hasTz ? lastHeartbeat : `${lastHeartbeat}Z`;
         const last = new Date(lastStr);
         const diff = (now - last) / 1000; // seconds
 
         // If no heartbeat for > 60s, assume offline regardless of db status
-        if (diff > 60 || diff < 0) {
+        if (Number.isNaN(diff) || diff > 60 || diff < 0) {
             return { variant: 'error', icon: Power, label: 'Offline', text: 'text-error' };
         }
 

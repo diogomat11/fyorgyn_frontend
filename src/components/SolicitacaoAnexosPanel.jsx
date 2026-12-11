@@ -223,12 +223,122 @@ export default function SolicitacaoAnexosPanel({ solicitacao, podeEditar, onJobC
 
     return (
         <div className="p-4 max-h-[420px] overflow-y-auto custom-scrollbar bg-slate-950/50 space-y-3">
+            {podeEditar && !showForm && (
+                <button
+                    type="button"
+                    onClick={abrirAdicionar}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-dashed border-blue-500/40 bg-blue-500/5 text-xs font-medium text-blue-300 hover:bg-blue-500/15 transition-colors"
+                >
+                    <Plus size={14} /> Incluir Anexo
+                </button>
+            )}
+
+            {podeEditar && showForm && (
+                <div className="p-3 bg-slate-900/90 rounded-lg border border-blue-500/40 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-text-primary truncate max-w-[290px]">
+                            {arquivoAntigo ? `Trocar: ${arquivoAntigo}` : 'Incluir Novo Anexo'}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={resetForm}
+                            className="text-text-secondary hover:text-text-primary p-0.5"
+                            disabled={enviando}
+                        >
+                            <X size={14} />
+                        </button>
+                    </div>
+
+                    <div>
+                        <label className="block text-[10px] text-text-secondary mb-1">Tipo de Arquivo</label>
+                        <select
+                            value={codTipoAnexo}
+                            onChange={(e) => setCodTipoAnexo(Number(e.target.value))}
+                            className="w-full bg-slate-950 border border-border/60 text-text-primary text-xs px-2.5 py-1.5 rounded focus:border-blue-500 outline-none"
+                        >
+                            {TIPOS_ANEXO_IPASGO.map((t) => (
+                                <option key={t.id} value={t.id}>{t.label}</option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-[11px]">
+                        <button
+                            type="button"
+                            onClick={() => { setUseLink(false); setLinkUrl(''); }}
+                            className={`flex items-center gap-1 px-2 py-1 rounded ${!useLink ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40' : 'text-text-secondary hover:text-text-primary'}`}
+                        >
+                            <Upload size={12} /> Arquivo
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => { setUseLink(true); setFile(null); }}
+                            className={`flex items-center gap-1 px-2 py-1 rounded ${useLink ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40' : 'text-text-secondary hover:text-text-primary'}`}
+                        >
+                            <LinkIcon size={12} /> Link / Prontuário
+                        </button>
+                    </div>
+
+                    {!useLink ? (
+                        <input
+                            type="file"
+                            accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+                            onChange={(e) => setFile(e.target.files?.[0] || null)}
+                            className="w-full text-[11px] text-text-secondary file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-medium file:bg-blue-500/20 file:text-blue-300 hover:file:bg-blue-500/30 file:cursor-pointer"
+                        />
+                    ) : (
+                        <div className="space-y-2">
+                            {prontuarioDocs.length > 0 && (
+                                <select
+                                    value={linkUrl}
+                                    onChange={(e) => setLinkUrl(e.target.value)}
+                                    className="w-full bg-slate-950 border border-border/60 text-text-primary text-xs px-2.5 py-1.5 rounded focus:border-blue-500 outline-none"
+                                >
+                                    <option value="">Selecionar documento do prontuário...</option>
+                                    {prontuarioDocs.map((doc) => (
+                                        <option key={doc.id} value={doc.url}>{doc.label}</option>
+                                    ))}
+                                </select>
+                            )}
+                            <input
+                                type="url"
+                                value={linkUrl}
+                                onChange={(e) => setLinkUrl(e.target.value)}
+                                placeholder="https://... (link do arquivo PDF)"
+                                className="w-full bg-slate-950 border border-border/60 text-text-primary text-xs px-2.5 py-1.5 rounded focus:border-blue-500 outline-none"
+                            />
+                        </div>
+                    )}
+
+                    <div className="flex justify-end gap-2 pt-1">
+                        <button
+                            type="button"
+                            onClick={resetForm}
+                            className="text-xs text-text-secondary hover:text-text-primary px-2.5 py-1"
+                            disabled={enviando}
+                        >
+                            Cancelar
+                        </button>
+                        <Button
+                            size="sm"
+                            onClick={handleEnviar}
+                            disabled={enviando || (!useLink ? !file : !linkUrl.trim())}
+                            className="bg-blue-600 hover:bg-blue-500 h-7 px-3 text-xs"
+                        >
+                            {enviando
+                                ? <><Loader2 size={12} className="mr-1 animate-spin" /> Enviando</>
+                                : <><Send size={12} className="mr-1" /> {arquivoAntigo ? 'Trocar' : 'Enviar'}</>}
+                        </Button>
+                    </div>
+                </div>
+            )}
+
             {anexos.length === 0 ? (
                 <div className="text-center py-5 border border-dashed border-border rounded-lg text-text-secondary">
                     <p className="text-xs">Nenhum anexo importado para esta guia.</p>
                     <p className="text-[10px] mt-1">
                         {podeEditar
-                            ? 'Use o botão + abaixo para enviar um anexo ou atualize a guia para importar do portal.'
+                            ? 'Use o botão "Incluir Anexo" acima para enviar um arquivo ou atualize a guia para importar do portal.'
                             : 'Atualize a guia para importar os anexos do portal.'}
                     </p>
                 </div>
@@ -330,116 +440,6 @@ export default function SolicitacaoAnexosPanel({ solicitacao, podeEditar, onJobC
                             )}
                         </div>
                     ))}
-                </div>
-            )}
-
-            {podeEditar && !showForm && (
-                <button
-                    type="button"
-                    onClick={abrirAdicionar}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-dashed border-blue-500/40 text-xs font-medium text-blue-300 hover:bg-blue-500/10 transition-colors"
-                >
-                    <Plus size={14} /> Adicionar Anexo
-                </button>
-            )}
-
-            {podeEditar && showForm && (
-                <div className="p-3 bg-slate-900/90 rounded-lg border border-blue-500/40 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-text-primary truncate max-w-[290px]">
-                            {arquivoAntigo ? `Trocar: ${arquivoAntigo}` : 'Novo Anexo'}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={resetForm}
-                            className="text-text-secondary hover:text-text-primary p-0.5"
-                            disabled={enviando}
-                        >
-                            <X size={14} />
-                        </button>
-                    </div>
-
-                    <div>
-                        <label className="block text-[10px] text-text-secondary mb-1">Tipo de Arquivo</label>
-                        <select
-                            value={codTipoAnexo}
-                            onChange={(e) => setCodTipoAnexo(Number(e.target.value))}
-                            className="w-full bg-slate-950 border border-border/60 text-text-primary text-xs px-2.5 py-1.5 rounded focus:border-blue-500 outline-none"
-                        >
-                            {TIPOS_ANEXO_IPASGO.map((t) => (
-                                <option key={t.id} value={t.id}>{t.label}</option>
-                            ))}
-                        </select>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-[11px]">
-                        <button
-                            type="button"
-                            onClick={() => { setUseLink(false); setLinkUrl(''); }}
-                            className={`flex items-center gap-1 px-2 py-1 rounded ${!useLink ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40' : 'text-text-secondary hover:text-text-primary'}`}
-                        >
-                            <Upload size={12} /> Arquivo
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => { setUseLink(true); setFile(null); }}
-                            className={`flex items-center gap-1 px-2 py-1 rounded ${useLink ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40' : 'text-text-secondary hover:text-text-primary'}`}
-                        >
-                            <LinkIcon size={12} /> Link / Prontuário
-                        </button>
-                    </div>
-
-                    {!useLink ? (
-                        <input
-                            type="file"
-                            accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-                            onChange={(e) => setFile(e.target.files?.[0] || null)}
-                            className="w-full text-[11px] text-text-secondary file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-medium file:bg-blue-500/20 file:text-blue-300 hover:file:bg-blue-500/30 file:cursor-pointer"
-                        />
-                    ) : (
-                        <div className="space-y-2">
-                            {prontuarioDocs.length > 0 && (
-                                <select
-                                    value={linkUrl}
-                                    onChange={(e) => setLinkUrl(e.target.value)}
-                                    className="w-full bg-slate-950 border border-border/60 text-text-primary text-xs px-2.5 py-1.5 rounded focus:border-blue-500 outline-none"
-                                >
-                                    <option value="">Selecionar documento do prontuário...</option>
-                                    {prontuarioDocs.map((doc) => (
-                                        <option key={doc.id} value={doc.url}>{doc.label}</option>
-                                    ))}
-                                </select>
-                            )}
-                            <input
-                                type="url"
-                                value={linkUrl}
-                                onChange={(e) => setLinkUrl(e.target.value)}
-                                placeholder="https://... (link do arquivo PDF)"
-                                className="w-full bg-slate-950 border border-border/60 text-text-primary text-xs px-2.5 py-1.5 rounded focus:border-blue-500 outline-none"
-                            />
-                        </div>
-                    )}
-
-                    <div className="flex justify-end gap-2 pt-1">
-                        <button
-                            type="button"
-                            onClick={resetForm}
-                            className="text-xs text-text-secondary hover:text-text-primary px-2.5 py-1"
-                            disabled={enviando}
-                        >
-                            Cancelar
-                        </button>
-                        <Button
-                            size="sm"
-                            onClick={handleEnviar}
-                            disabled={enviando || (!useLink ? !file : !linkUrl.trim())}
-                            className="bg-blue-600 hover:bg-blue-500 h-7 px-3 text-xs"
-                        >
-                            {enviando
-                                ? <><Loader2 size={12} className="mr-1 animate-spin" /> Enviando</>
-                                : <><Send size={12} className="mr-1" /> {arquivoAntigo ? 'Trocar' : 'Enviar'}</>}
-                        </Button>
-                    </div>
                 </div>
             )}
 

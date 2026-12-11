@@ -10,6 +10,7 @@ import Agendamentos from './pages/Agendamentos';
 import Manual from './pages/Manual';
 import Prioridades from './pages/Prioridades';
 import GestaoLotes from './pages/GestaoLotes';
+import LoteItens from './pages/LoteItens';
 import LotesAgendamentos from './pages/LotesAgendamentos';
 import Conciliacao from './pages/Conciliacao';
 import ProtocoloFichas from './pages/ProtocoloFichas';
@@ -184,6 +185,11 @@ export default function App() {
         <Route path="/faturamento/lotes" element={
           <PrivateRoute>
             <GestaoLotes />
+          </PrivateRoute>
+        } />
+        <Route path="/faturamento/lotes/:id_lote/itens" element={
+          <PrivateRoute>
+            <LoteItens />
           </PrivateRoute>
         } />
 

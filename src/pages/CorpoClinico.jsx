@@ -53,6 +53,7 @@ export default function CorpoClinico() {
         UF: '',
         CBO: '',
         codigo_ipasgo: '',
+        codigo_amil: '',
         tipo_profissional: 'profissional'
     });
 
@@ -124,6 +125,7 @@ export default function CorpoClinico() {
             UF: prof.UF || '',
             CBO: prof.CBO || '',
             codigo_ipasgo: prof.codigo_ipasgo || '',
+            codigo_amil: prof.codigo_amil || '',
             tipo_profissional: prof.tipo_profissional || activeTipo
         });
         setModalOpen(true);
@@ -540,15 +542,27 @@ export default function CorpoClinico() {
                                     </div>
                                 </div>
 
-                                <div>
-                                    <label className="block text-xs font-semibold text-text-secondary uppercase mb-1">Código IPASGO</label>
-                                    <Input
-                                        type="text"
-                                        value={formData.codigo_ipasgo}
-                                        onChange={(e) => setFormData({ ...formData, codigo_ipasgo: e.target.value })}
-                                        placeholder="Ex: 987654"
-                                        className="w-full"
-                                    />
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text-secondary uppercase mb-1">Código IPASGO</label>
+                                        <Input
+                                            type="text"
+                                            value={formData.codigo_ipasgo}
+                                            onChange={(e) => setFormData({ ...formData, codigo_ipasgo: e.target.value })}
+                                            placeholder="Ex: 987654"
+                                            className="w-full"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text-secondary uppercase mb-1">Código AMIL (Operadora)</label>
+                                        <Input
+                                            type="text"
+                                            value={formData.codigo_amil}
+                                            onChange={(e) => setFormData({ ...formData, codigo_amil: e.target.value })}
+                                            placeholder="Ex: 860231"
+                                            className="w-full"
+                                        />
+                                    </div>
                                 </div>
 
                                 <div className="pt-4 border-t border-border flex justify-end gap-2">

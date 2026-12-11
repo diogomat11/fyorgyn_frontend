@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { Layers, Plus, X, Search, RefreshCw, XCircle, CheckCircle, HelpCircle, Download, ToggleLeft, ToggleRight, Calendar, Send, Paperclip, FileUp, Clock, AlertCircle, AlertTriangle, Activity } from 'lucide-react';
 
 export default function GestaoLotes() {
+    const navigate = useNavigate();
     const [lotes, setLotes] = useState([]);
     const [convenios, setConvenios] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -29,6 +31,7 @@ export default function GestaoLotes() {
     const [filtroAnexo, setFiltroAnexo] = useState('');
     const [filtroConciliacao, setFiltroConciliacao] = useState('');
     const [conferindoTodos, setConferindoTodos] = useState(false);
+    const [removendoTodos, setRemovendoTodos] = useState(false);
 
     // Ordenação de itens do lote
     const [sortField, setSortField] = useState(null);
@@ -37,6 +40,11 @@ export default function GestaoLotes() {
     // Edição inline da data
     const [editingDateItemId, setEditingDateItemId] = useState(null);
     const [editingDateValue, setEditingDateValue] = useState('');
+
+    // AMIL (convênio 9): catálogo de profissionais + envio em lote
+    const [profissionaisAmil, setProfissionaisAmil] = useState([]);
+    const [enviandoAmil, setEnviandoAmil] = useState(false);
+    const isAmilLote = selectedConvenio === '9';
 
     // Protocolo (capa) do lote no novo portal ConferenciaFaturamento (IPASGO)
     const [protocoloEdit, setProtocoloEdit] = useState({});
@@ -192,8 +200,16 @@ export default function GestaoLotes() {
         setFiltroAnexo('');
         setFiltroConciliacao('');
         try {
-            const res = await api.get(`/lotes/${lote.id_lote}/faturamentos?limit=10000`);
+            const reqs = [api.get(`/lotes/${lote.id_lote}/faturamentos?limit=10000`)];
+            if (selectedConvenio === '9' && profissionaisAmil.length === 0) {
+                reqs.push(api.get('/agendamentos/profissionais?tipo=profissional').catch(() => ({ data: [] })));
+            }
+            const [res, profRes] = await Promise.all(reqs);
             setItensLote(res.data.data);
+            if (profRes) {
+                const list = Array.isArray(profRes.data) ? profRes.data : (profRes.data?.data || []);
+                setProfissionaisAmil(list);
+            }
         } catch (error) {
             alert("Erro ao carregar itens do lote");
         } finally {
@@ -207,12 +223,12 @@ export default function GestaoLotes() {
         const matchGuia = item.Guia?.toLowerCase().includes(filtroGuia.toLowerCase()) || !filtroGuia;
         const matchDetalhe = item.detalheId?.toString().includes(filtroDetalhe) || !filtroDetalhe;
         const matchBenef = item.CodigoBeneficiario?.toLowerCase().includes(filtroBeneficiario.toLowerCase()) || !filtroBeneficiario;
-        // Filtro de status: aceita a letra do novo portal (A/P/R/I) ou o inteiro legado
+        // Filtro de status: aceita a letra do novo portal (A/P/R/I/F) ou o inteiro legado
         const statusComoInt = item.status_conferencia && letraParaInt[item.status_conferencia]
             ? letraParaInt[item.status_conferencia]
             : item.StatusConferencia?.toString();
         const matchStatusConf = filtroStatusConf === ''
-            || (filtroStatusConf === 'I' ? item.status_conferencia === 'I' : statusComoInt === filtroStatusConf);
+            || (['I', 'F'].includes(filtroStatusConf) ? item.status_conferencia === filtroStatusConf : statusComoInt === filtroStatusConf);
         const matchAnexo = filtroAnexo === ''
             || (filtroAnexo === 'com' ? Boolean(item.tem_anexo) : !item.tem_anexo);
         // Filtro de conciliação: mesmo critério do badge e do card "Conciliados"
@@ -264,31 +280,55 @@ export default function GestaoLotes() {
     });
 
     const totalItens = filteredItens.length;
+    const totalForaPrazo = filteredItens.filter(i => i.status_conferencia === 'F').length;
     const totalStatus67 = filteredItens.filter(i => i.StatusConferencia == 67).length;
     const totalValorConferidos = filteredItens.filter(i => i.StatusConferencia == 67).reduce((acc, i) => acc + (i.ValorProcedimento || 0), 0);
-    const totalStatus78 = filteredItens.filter(i => i.StatusConferencia == 78).length;
+    const totalStatus78 = filteredItens.filter(i => i.StatusConferencia == 78 && i.status_conferencia !== 'F').length;
     const totalStatus82 = filteredItens.filter(i => i.StatusConferencia == 82).length;
     const totalConciliados = filteredItens.filter(i => i.StatusConciliacao?.toLowerCase() === 'conciliado').length;
 
     const handleExportExcel = () => {
         const statusLabel = (item) => {
             if (item.status_conferencia === 'I') return 'Inapto (sem data)';
+            if (item.status_conferencia === 'F') return 'Fora do Prazo (expirado)';
             if (item.status_conferencia === 'A') return 'Aceito';
             if (item.status_conferencia === 'P') return 'Pendente';
             if (item.status_conferencia === 'R') return 'Recusado';
             return item.StatusConferencia == 67 ? 'Conferido' : item.StatusConferencia == 78 ? 'Não Conferido' : item.StatusConferencia == 82 ? 'Removido' : item.StatusConferencia;
         };
-        const headers = ['Detalhe ID', 'Guia', 'Beneficiário', 'Data Realização', 'Valor', 'Status Conf.', 'Conciliação', 'Anexo'];
-        const csvContent = [headers.join(';')].concat(filteredItens.map(item => [
-            item.detalheId,
-            item.Guia,
-            item.CodigoBeneficiario,
-            item.dataRealizacao,
-            item.ValorProcedimento || 0,
-            statusLabel(item),
-            item.StatusConciliacao || '',
-            item.tem_anexo ? 'Sim' : 'Não'
-        ].join(';'))).join('\n');
+        const headers = isAmilLote
+            ? ['Detalhe ID', 'Pedido (Guia)', 'Guia Prestador', 'Senha', 'Beneficiário', 'Nome', 'Data Realização', 'Hora Início', 'Hora Fim', 'Profissional', 'Cód. AMIL Prof.', 'Cód. Faturamento', 'Valor', 'Situação Portal', 'Status Conf.', 'Conciliação']
+            : ['Detalhe ID', 'Guia', 'Beneficiário', 'Nome', 'Data Realização', 'Valor', 'Status Conf.', 'Conciliação', 'Anexo'];
+        const csvContent = [headers.join(';')].concat(filteredItens.map(item => (
+            isAmilLote ? [
+                item.detalheId,
+                item.Guia || '',
+                item.numero_guia_prestador || '',
+                item.senha || '',
+                item.CodigoBeneficiario || '',
+                item.nome_beneficiario || '',
+                item.dataRealizacao || '',
+                item.hora_inicio || '',
+                item.hora_fim || '',
+                item.profissional_nome || '',
+                item.profissional_codigo_amil || '',
+                item.cod_procedimento_fat || '',
+                item.ValorProcedimento || 0,
+                item.situacao_portal === 'DIGITADO' ? 'Digitação Concluída' : 'Em digitação',
+                statusLabel(item),
+                item.StatusConciliacao || ''
+            ] : [
+                item.detalheId,
+                item.Guia,
+                item.CodigoBeneficiario,
+                item.nome_beneficiario || '',
+                item.dataRealizacao,
+                item.ValorProcedimento || 0,
+                statusLabel(item),
+                item.StatusConciliacao || '',
+                item.tem_anexo ? 'Sim' : 'Não'
+            ]
+        ).join(';'))).join('\n');
         const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -302,6 +342,11 @@ export default function GestaoLotes() {
     const handleStatusClick = async (item) => {
         if (item.status_conferencia === 'I') {
             alert('Item Inapto (sem data de realização) — o status não pode ser alterado manualmente.');
+            return;
+        }
+        if (item.status_conferencia === 'F') {
+            alert('Guia com prazo de faturamento expirado no portal — o portal não permite mais nenhuma ação neste item.'
+                + (item.portal_meta?.fora_prazo?.erro ? `\n\nPortal: ${item.portal_meta.fora_prazo.erro}` : ''));
             return;
         }
         let nextStatus;
@@ -353,9 +398,47 @@ export default function GestaoLotes() {
         }
     };
 
+    const handleSaveAmilCampo = async (item, patch, localPatch) => {
+        try {
+            await api.put(`/lotes/itens/${item.id}`, patch);
+            setItensLote(prev => prev.map(i => i.id === item.id ? { ...i, ...localPatch } : i));
+        } catch (e) {
+            alert(e.response?.data?.detail || "Erro ao salvar alteração do item");
+        }
+    };
+
+    const handleEnviarAmil = async (itemIds = null) => {
+        if (!selectedLote) return;
+        setEnviandoAmil(true);
+        try {
+            const res = await api.post(`/lotes/${selectedLote.id_lote}/enviar-amil`, {
+                item_ids: itemIds
+            });
+            alert(res.data?.message || "Itens validados com sucesso!");
+        } catch (e) {
+            const det = e.response?.data?.detail;
+            if (det && typeof det === 'object' && det.invalidos) {
+                const resumo = det.invalidos.slice(0, 5).map(x => `Guia ${x.guia}: falta ${x.faltantes.join(', ')}`).join('\n');
+                alert(`${det.message}\n\n${resumo}`);
+            } else {
+                alert(typeof det === 'string' ? det : "Erro ao validar itens para envio AMIL.");
+            }
+        } finally {
+            setEnviandoAmil(false);
+        }
+    };
+
     const handleSendOP7 = async (item) => {
+        if (isAmilLote) {
+            await handleEnviarAmil([item.id]);
+            return;
+        }
         if (item.status_conferencia === 'I') {
             alert('Item Inapto (sem data de realização) — não pode ser enviado ao portal.');
+            return;
+        }
+        if (item.status_conferencia === 'F') {
+            alert('Guia com prazo de faturamento expirado no portal — o portal não permite mais nenhuma ação neste item.');
             return;
         }
         try {
@@ -516,16 +599,31 @@ export default function GestaoLotes() {
 
         let params;
         if (formConfig?.tipo_formulario === 'periodo') {
-            // Lote por PERÍODO (ex. Unimed): job com o intervalo do lote; o
-            // backend valida que o intervalo permeia apenas este lote e o vincula.
-            const isoToBr = (s) => (s || '').split('T')[0].split('-').reverse().join('/');
-            const dataIni = isoToBr(lote.data_inicio);
-            const dataFim = isoToBr(lote.data_fim);
-            if (!dataIni || !dataFim) {
-                alert('Lote sem período definido.');
-                return;
+            if (selectedConvenio === '9') {
+                const dataIniIso = (lote.data_inicio || '').split('T')[0];
+                const dataFimIso = (lote.data_fim || '').split('T')[0];
+                if (!dataIniIso || !dataFimIso) {
+                    alert('Lote sem período definido.');
+                    return;
+                }
+                params = {
+                    data_ini: dataIniIso,
+                    data_fim: dataFimIso,
+                    id_lote_interno: lote.id_lote,
+                    situacoes: ['NAO_DIGITADO', 'DIGITADO']
+                };
+            } else {
+                // Lote por PERÍODO (ex. Unimed): job com o intervalo do lote; o
+                // backend valida que o intervalo permeia apenas este lote e o vincula.
+                const isoToBr = (s) => (s || '').split('T')[0].split('-').reverse().join('/');
+                const dataIni = isoToBr(lote.data_inicio);
+                const dataFim = isoToBr(lote.data_fim);
+                if (!dataIni || !dataFim) {
+                    alert('Lote sem período definido.');
+                    return;
+                }
+                params = { data_ini: dataIni, data_fim: dataFim, guia: '' };
             }
-            params = { data_ini: dataIni, data_fim: dataFim, guia: '' };
         } else {
             // Lote por NÚMERO (ex. IPASGO): job com o número do lote no portal.
             if (!lote.numero_lote) {
@@ -564,9 +662,11 @@ export default function GestaoLotes() {
     };
 
     const handleConferirTodos = async () => {
-        // Inaptos (sem data de realização) ficam de fora da conferência
-        const itensPendentes = filteredItens.filter(i => i.StatusConferencia !== 67 && i.status_conferencia !== 'I');
+        // Inaptos (sem data de realização) e Fora do Prazo (guia expirada no
+        // portal — "Nenhuma ação é permitida") ficam de fora da conferência
+        const itensPendentes = filteredItens.filter(i => i.StatusConferencia !== 67 && !['I', 'F'].includes(i.status_conferencia));
         const inaptosIgnorados = filteredItens.filter(i => i.status_conferencia === 'I').length;
+        const foraPrazoIgnorados = filteredItens.filter(i => i.status_conferencia === 'F').length;
         if (itensPendentes.length === 0) {
             alert('Todos os itens elegíveis já estão conferidos.');
             return;
@@ -574,30 +674,71 @@ export default function GestaoLotes() {
         const confirmado = window.confirm(
             `Confirmar "Conferido" para ${itensPendentes.length} item(ns)?\n` +
             (inaptosIgnorados > 0 ? `${inaptosIgnorados} item(ns) Inapto(s) serão ignorados (sem job).\n` : '') +
+            (foraPrazoIgnorados > 0 ? `${foraPrazoIgnorados} item(ns) Fora do Prazo serão ignorados (portal não permite ação).\n` : '') +
             (autoEnvio ? 'Jobs de conferência (OP18) serão criados automaticamente para cada item.' : 'Apenas atualiza o status local (ative Envio Automático para criar Jobs OP18).')
         );
         if (!confirmado) return;
 
         setConferindoTodos(true);
-        let sucessos = 0;
-        let falhas = 0;
-        for (const item of itensPendentes) {
-            try {
-                await api.put(`/lotes/itens/${item.id}`, {
-                    status_conferencia: 67,
-                    auto_envio: autoEnvio
-                });
-                setItensLote(prev => prev.map(i => i.id === item.id
-                    ? { ...i, StatusConferencia: 67, status_conferencia: 'A' } : i));
-                sucessos++;
-            } catch (e) {
-                falhas++;
-            }
+        try {
+            const { data } = await api.post(`/lotes/${selectedLote.id_lote}/itens/acao-lote`, {
+                item_ids: itensPendentes.map(i => i.id),
+                status_conferencia: 67,
+                auto_envio: autoEnvio
+            });
+            const idsAtualizados = new Set(data.atualizados_ids || []);
+            setItensLote(prev => prev.map(i => idsAtualizados.has(i.id)
+                ? { ...i, StatusConferencia: 67, status_conferencia: 'A' } : i));
+            const totalInaptos = inaptosIgnorados + (data.ignorados_inaptos || 0);
+            const totalForaPrazo = foraPrazoIgnorados + (data.ignorados_fora_prazo || 0);
+            alert(`Concluído! ${data.atualizados || 0} item(ns) conferido(s).` +
+                (totalInaptos > 0 ? `\n${totalInaptos} Inapto(s) ignorado(s) — sem job criado.` : '') +
+                (totalForaPrazo > 0 ? `\n${totalForaPrazo} Fora do Prazo ignorado(s) — portal não permite ação.` : '') +
+                (autoEnvio ? `\n${data.jobs_criados || 0} job(s) de conferência (OP18) criado(s).` : ''));
+        } catch (e) {
+            alert(e.response?.data?.detail || 'Erro ao conferir itens em lote.');
+        } finally {
+            setConferindoTodos(false);
         }
-        setConferindoTodos(false);
-        alert(`Concluído! ${sucessos} item(ns) conferido(s)${falhas > 0 ? `, ${falhas} falha(s)` : ''}.` +
-            (inaptosIgnorados > 0 ? `\n${inaptosIgnorados} Inapto(s) ignorado(s) — sem job criado.` : '') +
-            (autoEnvio ? '\nJobs de conferência (OP18) criados para cada item processado.' : ''));
+    };
+
+    const handleRemoverTodos = async () => {
+        const itensElegiveis = filteredItens.filter(i => i.StatusConferencia !== 82 && !['I', 'F', 'R'].includes(i.status_conferencia));
+        const inaptosIgnorados = filteredItens.filter(i => i.status_conferencia === 'I').length;
+        const foraPrazoIgnorados = filteredItens.filter(i => i.status_conferencia === 'F').length;
+        if (itensElegiveis.length === 0) {
+            alert('Nenhum item elegível para remover nos filtros atuais.');
+            return;
+        }
+        const confirmado = window.confirm(
+            `Confirmar "Removido / Recusado" para ${itensElegiveis.length} item(ns) filtrado(s)?\n` +
+            (inaptosIgnorados > 0 ? `${inaptosIgnorados} item(ns) Inapto(s) serão ignorados (sem job).\n` : '') +
+            (foraPrazoIgnorados > 0 ? `${foraPrazoIgnorados} item(ns) Fora do Prazo serão ignorados (portal não permite ação).\n` : '') +
+            (autoEnvio ? 'Jobs de recusa/remoção (OP18) serão criados automaticamente para cada item.' : 'Apenas atualiza o status local (ative Envio Automático para criar Jobs OP18).')
+        );
+        if (!confirmado) return;
+
+        setRemovendoTodos(true);
+        try {
+            const { data } = await api.post(`/lotes/${selectedLote.id_lote}/itens/acao-lote`, {
+                item_ids: itensElegiveis.map(i => i.id),
+                status_conferencia: 82,
+                auto_envio: autoEnvio
+            });
+            const idsAtualizados = new Set(data.atualizados_ids || []);
+            setItensLote(prev => prev.map(i => idsAtualizados.has(i.id)
+                ? { ...i, StatusConferencia: 82, status_conferencia: 'R' } : i));
+            const totalInaptos = inaptosIgnorados + (data.ignorados_inaptos || 0);
+            const totalForaPrazo = foraPrazoIgnorados + (data.ignorados_fora_prazo || 0);
+            alert(`Concluído! ${data.atualizados || 0} item(ns) marcado(s) como Removido.` +
+                (totalInaptos > 0 ? `\n${totalInaptos} Inapto(s) ignorado(s) — sem job criado.` : '') +
+                (totalForaPrazo > 0 ? `\n${totalForaPrazo} Fora do Prazo ignorado(s) — portal não permite ação.` : '') +
+                (autoEnvio ? `\n${data.jobs_criados || 0} job(s) de remoção (OP18) criado(s).` : ''));
+        } catch (e) {
+            alert(e.response?.data?.detail || 'Erro ao remover itens em lote.');
+        } finally {
+            setRemovendoTodos(false);
+        }
     };
 
     return (
@@ -757,7 +898,7 @@ export default function GestaoLotes() {
                                             </button>
                                         )}
                                         <button
-                                            onClick={() => handleVerItens(lote)}
+                                            onClick={() => navigate(`/faturamento/lotes/${lote.id_lote}/itens`)}
                                             className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded text-xs transition-colors flex items-center gap-1"
                                         >
                                             <Search size={14} /> Itens
@@ -888,19 +1029,44 @@ export default function GestaoLotes() {
                                 >
                                     <Download size={14} /> Exportar
                                 </button>
+                                {isAmilLote && (
+                                    <button
+                                        onClick={() => handleEnviarAmil(filteredItens.map(i => i.id))}
+                                        disabled={enviandoAmil || filteredItens.length === 0}
+                                        className="flex items-center gap-2 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-medium transition-colors disabled:opacity-50"
+                                        title="Validar campos obrigatórios (data, início, fim, profissional e código de faturamento) e preparar envio em lote AMIL"
+                                    >
+                                        <Send size={14} /> {enviandoAmil ? 'Validando...' : `Enviar em Lote (${filteredItens.length})`}
+                                    </button>
+                                )}
                                 <button
                                     onClick={handleConferirTodos}
-                                    disabled={conferindoTodos || filteredItens.filter(i => i.StatusConferencia !== 67 && i.status_conferencia !== 'I').length === 0}
+                                    disabled={conferindoTodos || removendoTodos || filteredItens.filter(i => i.StatusConferencia !== 67 && !['I', 'F'].includes(i.status_conferencia)).length === 0}
                                     className="flex items-center gap-2 px-3 py-1.5 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 rounded border border-emerald-600/30 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                    title={`Marcar todos os itens visíveis como Conferido (Inaptos ficam de fora)${autoEnvio ? ' e criar Jobs OP18' : ''}`}
+                                    title={`Marcar todos os itens visíveis como Conferido (Inaptos e Fora do Prazo ficam de fora)${autoEnvio ? ' e criar Jobs OP18' : ''}`}
                                 >
                                     {conferindoTodos ? (
                                         <RefreshCw size={14} className="animate-spin" />
                                     ) : (
                                         <CheckCircle size={14} />
                                     )}
-                                    {conferindoTodos ? 'Conferindo...' : `Conferir todos (${filteredItens.filter(i => i.StatusConferencia !== 67 && i.status_conferencia !== 'I').length})`}
+                                    {conferindoTodos ? 'Conferindo...' : `Conferir todos (${filteredItens.filter(i => i.StatusConferencia !== 67 && !['I', 'F'].includes(i.status_conferencia)).length})`}
                                 </button>
+                                {Number(selectedLote?.id_convenio || selectedConvenio) === 6 && (
+                                    <button
+                                        onClick={handleRemoverTodos}
+                                        disabled={removendoTodos || conferindoTodos || filteredItens.filter(i => i.StatusConferencia !== 82 && !['I', 'F', 'R'].includes(i.status_conferencia)).length === 0}
+                                        className="flex items-center gap-2 px-3 py-1.5 bg-red-600/20 text-red-400 hover:bg-red-600/30 rounded border border-red-600/30 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                        title={`Marcar todos os itens filtrados como Removido/Recusado (Inaptos e Fora do Prazo ficam de fora)${autoEnvio ? ' e criar Jobs OP18' : ''}`}
+                                    >
+                                        {removendoTodos ? (
+                                            <RefreshCw size={14} className="animate-spin" />
+                                        ) : (
+                                            <XCircle size={14} />
+                                        )}
+                                        {removendoTodos ? 'Removendo...' : `Remover todos (${filteredItens.filter(i => i.StatusConferencia !== 82 && !['I', 'F', 'R'].includes(i.status_conferencia)).length})`}
+                                    </button>
+                                )}
                                 <button
                                     onClick={handleSyncItens}
                                     disabled={!formConfig?.rotina_sync
@@ -939,6 +1105,10 @@ export default function GestaoLotes() {
                                         <div className="bg-amber-500/10 p-3 rounded-lg border border-amber-500/20 flex flex-col items-center justify-center">
                                             <span className="text-xs text-amber-500/80 uppercase font-semibold text-center leading-tight">Não Conferido</span>
                                             <span className="text-2xl font-bold text-amber-400 mt-1">{totalStatus78}</span>
+                                        </div>
+                                        <div className="bg-orange-500/10 p-3 rounded-lg border border-orange-500/20 flex flex-col items-center justify-center">
+                                            <span className="text-xs text-orange-500/80 uppercase font-semibold text-center leading-tight">Fora do Prazo</span>
+                                            <span className="text-2xl font-bold text-orange-400 mt-1" title="Guias com prazo de faturamento expirado no portal — nenhuma ação é permitida">{totalForaPrazo}</span>
                                         </div>
                                         <div className="bg-red-500/10 p-3 rounded-lg border border-red-500/20 flex flex-col items-center justify-center">
                                             <span className="text-xs text-red-400 uppercase font-semibold text-center leading-tight">Removido</span>
@@ -983,6 +1153,7 @@ export default function GestaoLotes() {
                                             <option value="78">Pendente / Não Conferido</option>
                                             <option value="82">Recusado / Removido</option>
                                             <option value="I">Inapto (sem data)</option>
+                                            <option value="F">Fora do Prazo (expirado)</option>
                                         </select>
                                         <select
                                             className="bg-slate-900 border border-slate-700 rounded p-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 flex-1"
@@ -1010,7 +1181,9 @@ export default function GestaoLotes() {
                                             <thead className="text-xs uppercase bg-slate-800/80 text-slate-400 font-semibold sticky top-0 border-b border-slate-700 z-10 shadow-sm">
                                                 <tr>
                                                     <th className="px-4 py-3">Detalhe ID</th>
-                                                    <th className="px-4 py-3">Guia</th>
+                                                    <th className="px-4 py-3">{isAmilLote ? 'Pedido (Guia)' : 'Guia'}</th>
+                                                    {isAmilLote && <th className="px-4 py-3">Guia Prestador</th>}
+                                                    {isAmilLote && <th className="px-4 py-3">Senha</th>}
                                                     <th className="px-4 py-3">Beneficiário</th>
                                                     <th 
                                                         className="px-4 py-3 cursor-pointer hover:bg-slate-700/50 select-none transition-colors"
@@ -1035,6 +1208,11 @@ export default function GestaoLotes() {
                                                         </div>
                                                     </th>
                                                     <th className="px-4 py-3">Valor</th>
+                                                    {isAmilLote && <th className="px-4 py-3">Início</th>}
+                                                    {isAmilLote && <th className="px-4 py-3">Fim</th>}
+                                                    {isAmilLote && <th className="px-4 py-3">Profissional</th>}
+                                                    {isAmilLote && <th className="px-4 py-3">Cód. Fat.</th>}
+                                                    {isAmilLote && <th className="px-4 py-3">Situação Portal</th>}
                                                     <th 
                                                         className="px-4 py-3 cursor-pointer hover:bg-slate-700/50 select-none transition-colors"
                                                         onClick={() => handleSort('status_conf')}
@@ -1074,7 +1252,7 @@ export default function GestaoLotes() {
                                             <tbody className="divide-y divide-slate-700/50">
                                                 {sortedItens.length === 0 ? (
                                                     <tr>
-                                                        <td colSpan="10" className="px-4 py-8 text-center text-slate-500">
+                                                        <td colSpan={isAmilLote ? "17" : "10"} className="px-4 py-8 text-center text-slate-500">
                                                             Nenhum item encontrado.
                                                         </td>
                                                     </tr>
@@ -1083,6 +1261,8 @@ export default function GestaoLotes() {
                                                         <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
                                                             <td className="px-4 py-2 font-mono text-xs">{item.detalheId}</td>
                                                             <td className="px-4 py-2">{item.Guia}</td>
+                                                            {isAmilLote && <td className="px-4 py-2 font-mono text-xs">{item.numero_guia_prestador || '-'}</td>}
+                                                            {isAmilLote && <td className="px-4 py-2 font-mono text-xs">{item.senha || '-'}</td>}
                                                             <td className="px-4 py-2">{item.CodigoBeneficiario}</td>
                                                             <td className="px-4 py-2 text-xs">{item.nome_beneficiario || '-'}</td>
                                                             <td className="px-4 py-2">
@@ -1114,10 +1294,100 @@ export default function GestaoLotes() {
                                                                 )}
                                                             </td>
                                                             <td className="px-4 py-2 font-mono text-xs text-slate-100">R$ {item.ValorProcedimento?.toFixed(2)}</td>
+                                                            {isAmilLote && (
+                                                                <td className="px-4 py-2">
+                                                                    <input
+                                                                        type="time"
+                                                                        defaultValue={item.hora_inicio || ''}
+                                                                        onBlur={(e) => {
+                                                                            const v = e.target.value;
+                                                                            if (v !== (item.hora_inicio || '')) {
+                                                                                handleSaveAmilCampo(item, { hora_inicio: v }, { hora_inicio: v });
+                                                                            }
+                                                                        }}
+                                                                        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 w-[92px]"
+                                                                    />
+                                                                </td>
+                                                            )}
+                                                            {isAmilLote && (
+                                                                <td className="px-4 py-2">
+                                                                    <input
+                                                                        type="time"
+                                                                        defaultValue={item.hora_fim || ''}
+                                                                        onBlur={(e) => {
+                                                                            const v = e.target.value;
+                                                                            if (v !== (item.hora_fim || '')) {
+                                                                                handleSaveAmilCampo(item, { hora_fim: v }, { hora_fim: v });
+                                                                            }
+                                                                        }}
+                                                                        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 w-[92px]"
+                                                                    />
+                                                                </td>
+                                                            )}
+                                                            {isAmilLote && (
+                                                                <td className="px-4 py-2">
+                                                                    <select
+                                                                        value={item.id_corpo_clinico || ''}
+                                                                        onChange={(e) => {
+                                                                            const idProf = e.target.value ? parseInt(e.target.value, 10) : 0;
+                                                                            const profSel = profissionaisAmil.find(p => p.id === idProf);
+                                                                            handleSaveAmilCampo(
+                                                                                item,
+                                                                                { id_corpo_clinico: idProf },
+                                                                                { id_corpo_clinico: idProf || null, profissional_nome: profSel?.nome || null }
+                                                                            );
+                                                                        }}
+                                                                        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 max-w-[180px]"
+                                                                    >
+                                                                        <option value="">{item.profissional_nome || 'Selecione...'}</option>
+                                                                        {profissionaisAmil.map(p => (
+                                                                            <option key={p.id} value={p.id}>
+                                                                                {p.nome}{p.codigo_amil ? ` (${p.codigo_amil})` : ''}
+                                                                            </option>
+                                                                        ))}
+                                                                    </select>
+                                                                </td>
+                                                            )}
+                                                            {isAmilLote && (
+                                                                <td className="px-4 py-2">
+                                                                    <input
+                                                                        type="text"
+                                                                        defaultValue={item.cod_procedimento_fat || ''}
+                                                                        onBlur={(e) => {
+                                                                            const v = e.target.value.trim();
+                                                                            if (v !== (item.cod_procedimento_fat || '')) {
+                                                                                handleSaveAmilCampo(item, { cod_procedimento_fat: v }, { cod_procedimento_fat: v });
+                                                                            }
+                                                                        }}
+                                                                        placeholder="Cód. Fat."
+                                                                        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-200 w-[105px]"
+                                                                    />
+                                                                </td>
+                                                            )}
+                                                            {isAmilLote && (
+                                                                <td className="px-4 py-2">
+                                                                    <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                                                        item.situacao_portal === 'DIGITADO'
+                                                                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                                                            : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                                                                    }`}>
+                                                                        {item.situacao_portal === 'DIGITADO' ? 'Digitação Concluída' : 'Em digitação'}
+                                                                    </span>
+                                                                </td>
+                                                            )}
                                                             <td className="px-4 py-2">
                                                                 {item.status_conferencia === 'I' ? (
                                                                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500" title="Item sem data de realização no portal — não habilitado a faturar">
                                                                         <XCircle size={14} className="text-slate-500" /> Inapto
+                                                                    </span>
+                                                                ) : item.status_conferencia === 'F' ? (
+                                                                    <span
+                                                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-500"
+                                                                        title={(item.portal_meta?.fora_prazo?.erro
+                                                                            ? `Portal: ${item.portal_meta.fora_prazo.erro}`
+                                                                            : 'Guia com prazo de faturamento expirado no portal — nenhuma ação é permitida')}
+                                                                    >
+                                                                        <Clock size={14} className="text-amber-500" /> Fora do Prazo
                                                                     </span>
                                                                 ) : (
                                                                     <button onClick={() => handleStatusClick(item)} className="focus:outline-none transition-transform hover:scale-105 active:scale-95">
@@ -1156,9 +1426,9 @@ export default function GestaoLotes() {
                                                             <td className="px-4 py-2 text-right">
                                                                 <button
                                                                     onClick={() => handleSendOP7(item)}
-                                                                    disabled={item.status_conferencia === 'I'}
+                                                                    disabled={['I', 'F'].includes(item.status_conferencia)}
                                                                     className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                                                                    title={item.status_conferencia === 'I' ? 'Item Inapto — não enviável ao portal' : 'Enviar Job de Conferência OP18 (Portal)'}
+                                                                    title={item.status_conferencia === 'I' ? 'Item Inapto — não enviável ao portal' : item.status_conferencia === 'F' ? 'Guia fora do prazo — o portal não permite mais nenhuma ação' : 'Enviar Job de Conferência OP18 (Portal)'}
                                                                 >
                                                                     <Send size={14} />
                                                                 </button>
@@ -1459,7 +1729,7 @@ export default function GestaoLotes() {
                                             className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 font-mono focus:outline-none focus:border-primary resize-y"
                                         />
                                         <p className="text-[11px] text-slate-500 mt-1">
-                                            Informe a pasta: todos os PDFs dela (sem subpastas) são analisados. A senha (11 dígitos) é lida do fim do nome do arquivo e a guia são os 8 primeiros dígitos. 1 job por PDF válido.
+                                            Informe a pasta (ou cole os caminhos, um por linha): todos os PDFs dela são analisados — se a pasta só tiver subpastas, elas são usadas automaticamente (até 3 níveis). A senha (11 dígitos) é lida do fim do nome do arquivo e a guia são os 8 primeiros dígitos. 1 job por PDF válido.
                                         </p>
                                     </div>
 
@@ -1510,8 +1780,18 @@ export default function GestaoLotes() {
                                                 </tbody>
                                             </table>
                                             <div className="px-3 py-2 bg-slate-900/60 text-[11px] text-slate-400">
-                                                {anexosPreview.validos} válido(s) de {(anexosPreview.data || []).length} PDF(s)
-                                                {anexosPreview.ignorados_nao_pdf > 0 ? ` • ${anexosPreview.ignorados_nao_pdf} item(ns) não-PDF/subpasta ignorado(s)` : ''}
+                                                {(() => {
+                                                    const dup = (anexosPreview.expansao || []).reduce((s, e) => s + (e.duplicados || 0), 0);
+                                                    const subnivel = (anexosPreview.expansao || []).some(e => e.subnivel);
+                                                    return (
+                                                        <>
+                                                            {anexosPreview.validos} válido(s) de {(anexosPreview.data || []).length} PDF(s)
+                                                            {subnivel ? ' • PDFs encontrados em subpasta(s) da pasta informada' : ''}
+                                                            {dup > 0 ? ` • ${dup} cópia(s) duplicada(s) (mesma senha) ignorada(s)` : ''}
+                                                            {anexosPreview.ignorados_nao_pdf > 0 ? ` • ${anexosPreview.ignorados_nao_pdf} item(ns) não-PDF/subpasta ignorado(s)` : ''}
+                                                        </>
+                                                    );
+                                                })()}
                                             </div>
                                         </div>
                                     )}

@@ -25,12 +25,18 @@ export default function Logs() {
 
   const [pageSize, setPageSize] = useState(50);
   const [totalItems, setTotalItems] = useState(0);
+  const [jobIdFilter, setJobIdFilter] = useState('');
 
   const fetchLogs = async () => {
     setLoading(true);
     try {
       const skip = (page - 1) * pageSize;
-      const res = await api.get('/logs/', { params: { skip, limit: pageSize } });
+      const params = { skip, limit: pageSize };
+      if (jobIdFilter.trim()) {
+        const parsed = parseInt(jobIdFilter.trim(), 10);
+        if (!Number.isNaN(parsed)) params.job_id = parsed;
+      }
+      const res = await api.get('/logs/', { params });
       if (res.data.data) {
         setLogs(res.data.data);
         setTotalItems(res.data.total);
@@ -45,7 +51,7 @@ export default function Logs() {
     fetchLogs();
     const interval = setInterval(fetchLogs, 30000);
     return () => clearInterval(interval);
-  }, [page, pageSize]);
+  }, [page, pageSize, jobIdFilter]);
 
   const getBadgeVariant = (level) => {
     switch (level) {
@@ -58,11 +64,20 @@ export default function Logs() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex justify-between items-center gap-4 flex-wrap">
         <h1 className="text-2xl font-bold text-text-primary">Logs do Sistema</h1>
-        <Button onClick={fetchLogs} disabled={loading} variant="secondary">
-          <RefreshCcw size={16} className={`mr-2 ${loading ? 'animate-spin' : ''}`} /> Atualizar
-        </Button>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={jobIdFilter}
+            onChange={(e) => { setPage(1); setJobIdFilter(e.target.value); }}
+            placeholder="Filtrar por Job ID (ex: 31702)"
+            className="bg-surface border border-border rounded-lg px-3 py-1.5 text-sm text-text-primary w-52 focus:outline-none focus:border-primary"
+          />
+          <Button onClick={fetchLogs} disabled={loading} variant="secondary">
+            <RefreshCcw size={16} className={`mr-2 ${loading ? 'animate-spin' : ''}`} /> Atualizar
+          </Button>
+        </div>
       </div>
 
       <div className="flex justify-end">

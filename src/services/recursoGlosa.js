@@ -20,6 +20,9 @@ const recursoGlosaApi = {
     /** Aplica uma justificativa a itens específicos ou a todos do lote. */
     aplicarJustificativa: (payload) => api.post('/recurso-glosa/itens/justificativa', payload),
 
+    /** Desbloqueia itens enviados (específicos ou todos do lote) para edição e reenvio. */
+    desbloquearItens: (payload) => api.post('/recurso-glosa/itens/desbloquear', payload),
+
     /** Catálogo de justificativas ativas do tenant. */
     listJustificativas: () => api.get('/recurso-glosa/justificativas'),
 

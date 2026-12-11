@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import api from '../services/api';
 import Pagination from '../components/Pagination';
-import { Play, Filter, RefreshCcw, Trash2, Clock, CheckCircle, AlertCircle, XCircle, Users, Activity, Upload, Download, FileSpreadsheet, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
+import { Play, Filter, RefreshCcw, Trash2, Clock, CheckCircle, AlertCircle, XCircle, Users, Activity, Upload, Download, FileSpreadsheet, ShieldCheck, ShieldAlert, ShieldOff, Terminal } from 'lucide-react';
 import { formatDateTime, maskCarteirinha, validateCarteirinha, validateCarteirinhaByConvenio, maskSulamerica, maskNumerics } from '../utils/formatters';
 import SearchableSelect from '../components/SearchableSelect';
 
@@ -20,6 +20,8 @@ import WorkerList from '../components/WorkerList';
 // — 'op0_login'/'op1_consulta' canônicos do banco (D5) + aliases numéricos/canônicos aceitos pelo worker
 const AMIL_OP0_ROTINAS = ['0', 'op0_login'];
 const AMIL_OP1_ROTINAS = ['1', 'op1_consulta', 'op1_consulta_guias'];
+const AMIL_OP2_ROTINAS = ['2', 'op2_elegibilidade', 'elegibilidade'];
+const AMIL_OP5_ROTINAS = ['5', 'op5', 'op5_faturamento', 'op5_importar_faturamento'];
 
 export default function Importacoes() {
   const location = useLocation();
@@ -105,6 +107,43 @@ export default function Importacoes() {
   const [op20ApenasDivergentes, setOp20ApenasDivergentes] = useState(false);
   const [op20SelectedAuditIds, setOp20SelectedAuditIds] = useState([]);
 
+  // Modal de Logs / Progresso do Job (worker em tempo real + resultado)
+  const [jobLogsModal, setJobLogsModal] = useState(null);
+
+  const loadJobLogs = async (jobObj) => {
+    const jobId = jobObj?.id;
+    if (!jobId) return;
+    setJobLogsModal(prev => ({
+      job: jobObj,
+      detail: prev?.job?.id === jobId ? prev.detail : null,
+      logs: prev?.job?.id === jobId ? prev.logs : [],
+      loading: true,
+    }));
+    try {
+      const [detailRes, logsRes] = await Promise.all([
+        api.get(`/jobs/${jobId}`),
+        api.get('/logs/', { params: { job_id: jobId, limit: 100 } }),
+      ]);
+      setJobLogsModal({
+        job: jobObj,
+        detail: detailRes.data || jobObj,
+        logs: logsRes.data?.data || [],
+        loading: false,
+      });
+    } catch (e) {
+      setJobLogsModal(prev => prev ? { ...prev, loading: false, error: e?.response?.data?.detail || e.message } : null);
+    }
+  };
+
+  useEffect(() => {
+    const activeStatus = jobLogsModal?.detail?.status || jobLogsModal?.job?.status;
+    if (!jobLogsModal?.job?.id || (activeStatus !== 'pending' && activeStatus !== 'processing')) return;
+    const t = setInterval(() => {
+      loadJobLogs(jobLogsModal.job);
+    }, 4000);
+    return () => clearInterval(t);
+  }, [jobLogsModal?.job?.id, jobLogsModal?.detail?.status, jobLogsModal?.job?.status]);
+
   // OP6 Evoluir parameters (Baixar Faturados)
   const [op6EvPlanoSaudeId, setOp6EvPlanoSaudeId] = useState('18afb174-a2c2-49ee-93d2-d6e4868817bc');
   const [op6EvDataInicial, setOp6EvDataInicial] = useState('');
@@ -138,10 +177,11 @@ export default function Importacoes() {
   const [uploadingExcel, setUploadingExcel] = useState(false);
   const excelFileRef = useRef(null);
 
-  // CAESAN (convênio 16 → integrador 102): upload da planilha de autorizações
+  // CAESAN (convênio 16 → integrador 102): upload da planilha de autorizações e OP2 consultar guia
   const [caesanFile, setCaesanFile] = useState(null);
   const [uploadingCaesan, setUploadingCaesan] = useState(false);
   const caesanFileRef = useRef(null);
+  const [caesanOp2Guia, setCaesanOp2Guia] = useState('');
 
   // Sorting State
   const [sortConfig, setSortConfig] = useState({ key: 'created_at', direction: 'desc' });
@@ -173,6 +213,7 @@ export default function Importacoes() {
   }, [carteirinhas]);
 
   useEffect(() => {
+    setSelectedCarteirinhas([]);
     fetchCarteirinhas();
   }, [selectedConvenio]);
 
@@ -238,6 +279,10 @@ export default function Importacoes() {
 
   // AMIL OP1: filtros exibidos apenas no convênio 9 na rotina de consulta de guias
   const isAmilOp1Consulta = selectedConvenio === '9' && AMIL_OP1_ROTINAS.includes(importRotina);
+  // AMIL OP2: Elegibilidade (usa o seletor padrão de carteirinhas single/multiple/all/temp + campo opcional avulso)
+  const isAmilOp2Elegibilidade = selectedConvenio === '9' && AMIL_OP2_ROTINAS.includes(importRotina);
+  // AMIL OP5: Importar Faturamento / Contas Automáticas (período)
+  const isAmilOp5Faturamento = selectedConvenio === '9' && AMIL_OP5_ROTINAS.includes(importRotina);
 
   const isStandalone = React.useMemo(() => {
     // OP6/OP7 removidas (inativas — substituídas pelo ConferenciaFaturamento)
@@ -246,7 +291,7 @@ export default function Importacoes() {
            (selectedConvenio === '3' && ['4', 'op4_finalizados', 'finalizados', 'exames_finalizados'].includes(importRotina)) ||
            (selectedConvenio === '16' && ['2', 'op2_consultar_guia'].includes(importRotina)) ||
            (selectedConvenio === '1' && ['0', 'op0_login', '0_fature', 'op0_login_fature'].includes(importRotina)) ||
-           (selectedConvenio === '9' && [...AMIL_OP0_ROTINAS, ...AMIL_OP1_ROTINAS].includes(importRotina));
+           (selectedConvenio === '9' && [...AMIL_OP0_ROTINAS, ...AMIL_OP1_ROTINAS, ...AMIL_OP5_ROTINAS].includes(importRotina));
   }, [selectedConvenio, importRotina]);
 
   useEffect(() => {
@@ -261,15 +306,15 @@ export default function Importacoes() {
     }
   }, [selectedConvenio, convenios]);
 
-  // Limpa os filtros AMIL ao trocar de convênio/rotina (campos exclusivos da OP1 do convênio 9)
+  // Limpa os filtros AMIL ao trocar de convênio/rotina (campos exclusivos da OP1/OP2/OP5 do convênio 9)
   useEffect(() => {
-    if (!isAmilOp1Consulta) {
+    if (!isAmilOp1Consulta && !isAmilOp2Elegibilidade && !isAmilOp5Faturamento) {
       setAmilDataIni('');
       setAmilDataFim('');
       setAmilSenha('');
       setAmilCarteirinha('');
     }
-  }, [isAmilOp1Consulta]);
+  }, [isAmilOp1Consulta, isAmilOp2Elegibilidade, isAmilOp5Faturamento]);
 
   useEffect(() => {
     fetchConvenios();
@@ -413,6 +458,17 @@ export default function Importacoes() {
       return typeof parsed === 'object' ? JSON.stringify(parsed) : paramsStr;
     } catch (e) {
       return String(paramsStr);
+    }
+  };
+
+  // Reconcile: job enfileirado automaticamente pela re-checagem de solicitações
+  // pendentes (a cada 6h) — não foi criado por clique do usuário.
+  const isReconcileJob = (paramsStr) => {
+    try {
+      const parsed = typeof paramsStr === 'string' ? JSON.parse(paramsStr) : paramsStr;
+      return parsed?.origem_reconcile === true;
+    } catch (e) {
+      return false;
     }
   };
 
@@ -614,6 +670,13 @@ export default function Importacoes() {
           return;
         }
         finalParams = JSON.stringify({ protocolo, id_lote_interno: lote.id_lote });
+      } else if (selectedConvenio === '16' && ['2', 'op2_consultar_guia'].includes(finalRotina)) {
+        const guiaVal = caesanOp2Guia.trim();
+        if (!guiaVal) {
+          alert("Informe o número da guia / solicitação CAESAN para consultar.");
+          return;
+        }
+        finalParams = JSON.stringify({ guia: guiaVal });
       } else if (selectedConvenio === '6' && ['16', 'op16_enviar_recurso_glosa'].includes(finalRotina)) {
         // OP16: envio das justificativas — uso avançado manual (o fluxo padrão é
         // disparado pela tela Recurso de Glosa, que monta os serviços do banco)
@@ -725,9 +788,28 @@ export default function Importacoes() {
         if (Object.keys(amilParams).length > 0) {
           finalParams = JSON.stringify(amilParams);
         }
+      } else if (selectedConvenio === '9' && AMIL_OP2_ROTINAS.includes(finalRotina)) {
+        // AMIL OP2 Elegibilidade: pode usar o seletor de pacientes (carteirinha_ids/all/temp)
+        // OU informar um número de carteirinha avulso no campo amilCarteirinha
+        if (amilCarteirinha.trim()) {
+          finalParams = JSON.stringify({ carteirinha: amilCarteirinha.trim() });
+        } else if (importType !== 'all' && importType !== 'temp' && selectedCarteirinhas.length === 0) {
+          alert("Selecione ao menos um paciente/carteirinha ou digite o número da carteirinha para consultar a elegibilidade.");
+          return;
+        }
+      } else if (selectedConvenio === '9' && AMIL_OP5_ROTINAS.includes(finalRotina)) {
+        if (!amilDataIni || !amilDataFim) {
+          alert("Para importar faturamento AMIL (OP5), informe Data Início e Data Fim.");
+          return;
+        }
+        finalParams = JSON.stringify({
+          data_ini: amilDataIni,
+          data_fim: amilDataFim,
+          situacoes: ['NAO_DIGITADO', 'DIGITADO'],
+        });
       }
 
-      if (importType === 'temp') {
+      if (importType === 'temp' && !isStandalone) {
         const cartInput = document.getElementById('temp-carteirinha').value;
         const pacInput = document.getElementById('temp-paciente').value;
 
@@ -759,7 +841,7 @@ export default function Importacoes() {
         };
       } else {
         payload = {
-          type: typeMap[importType],
+          type: isStandalone ? 'single' : typeMap[importType],
           rotina: finalRotina,
           params: finalParams,
           id_convenio: selectedConvenio ? parseInt(selectedConvenio) : undefined,
@@ -767,14 +849,22 @@ export default function Importacoes() {
         };
       }
 
-      await api.post('/jobs/', payload);
-      alert("Solicitações criadas com sucesso!");
+      const res = await api.post('/jobs/', payload);
+      // Re-checagem automática (reconcile): job 'pending' do mesmo tenant foi
+      // substituído por este import manual — avisar evita a confusão de
+      // "dois jobs criados ao mesmo tempo" na lista.
+      const supersededReconcile = res?.data?.superseded_reconcile || 0;
+      alert(
+        supersededReconcile > 0
+          ? `Solicitações criadas com sucesso! (${supersededReconcile} job(s) automático(s) de re-checagem substituído(s) por este import)`
+          : "Solicitações criadas com sucesso!"
+      );
       setSelectedCarteirinhas([]);
       setTargetGuiasStr('');
       fetchJobs();
       setPollInterval(5000); // Jobs recém-criados: acelera o poll imediatamente em vez de esperar o próximo ciclo de 30s
 
-      if (importType === 'temp') {
+      if (importType === 'temp' && !isStandalone) {
         document.getElementById('temp-carteirinha').value = '';
         document.getElementById('temp-paciente').value = '';
       }
@@ -925,18 +1015,46 @@ export default function Importacoes() {
     }
   };
 
+  const formatTimeAgo = (isoStr) => {
+    if (!isoStr) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoStr).getTime()) / 1000));
+    if (Number.isNaN(diffSec)) return '';
+    if (diffSec < 60) return `${diffSec}s`;
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+  };
+
   const getStatusBadge = (job) => {
     switch (job.status) {
       case 'success': return <Badge variant="success">Sucesso</Badge>;
       case 'error': return <span title={job.error_message || 'Erro Desconhecido'} className="cursor-help"><Badge variant="error">Erro</Badge></span>;
-      case 'pending': return <Badge variant="warning">Pendente</Badge>;
+      case 'pending': {
+        const waitAgo = formatTimeAgo(job.created_at);
+        return (
+          <div className="flex flex-col gap-0.5">
+            <Badge variant="warning">Pendente</Badge>
+            {waitAgo && <span className="text-[10px] text-slate-400">Na fila há {waitAgo}</span>}
+          </div>
+        );
+      }
       case 'processing': {
         // locked_by é a URL do slot (ex.: http://127.0.0.1:9001); a porta identifica o server
         const port = (job.locked_by || '').split(':').pop();
+        const refDate = job.updated_at || job.created_at;
+        const diffSec = refDate ? Math.max(0, Math.floor((Date.now() - new Date(refDate).getTime()) / 1000)) : 0;
+        const ago = formatTimeAgo(refDate);
+        const isStale = diffSec >= 180;
         return (
-          <span title={job.locked_by || 'Aguardando servidor'}>
+          <div className="flex flex-col gap-0.5" title={job.locked_by || 'Aguardando servidor'}>
             <Badge variant="info">Processando{port ? ` · :${port}` : ''}</Badge>
-          </span>
+            {ago && (
+              <span className={`text-[10px] ${isStale ? 'text-amber-400 font-medium' : 'text-slate-400'}`}>
+                {isStale ? `Sem atualização há ${ago}` : `Atualizado há ${ago}`}
+              </span>
+            )}
+          </div>
         );
       }
       default: return <Badge>{job.status}</Badge>;
@@ -1727,6 +1845,56 @@ export default function Importacoes() {
             </>
           )}
 
+          {isAmilOp2Elegibilidade && (
+            <div className="md:col-span-4">
+              <label className="block text-sm font-medium text-text-secondary mb-1">Carteirinha Avulsa (Opcional se selecionar paciente)</label>
+              <Input
+                type="text"
+                placeholder="Ex: 104831847"
+                value={amilCarteirinha}
+                onChange={e => setAmilCarteirinha(e.target.value)}
+              />
+            </div>
+          )}
+
+          {isAmilOp5Faturamento && (
+            <>
+              <div className="md:col-span-3">
+                <label className="block text-sm font-medium text-text-secondary mb-1">Data Início *</label>
+                <Input
+                  type="date"
+                  value={amilDataIni}
+                  onChange={e => setAmilDataIni(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-sm font-medium text-text-secondary mb-1">Data Fim *</label>
+                <Input
+                  type="date"
+                  value={amilDataFim}
+                  onChange={e => setAmilDataFim(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-6">
+                <div className="text-xs text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-3 py-2.5">
+                  Importa itens de Contas Automáticas SADT (<strong>Em digitação</strong> e <strong>Digitação Concluída</strong>) para o Lote Convênio do período.
+                </div>
+              </div>
+            </>
+          )}
+
+          {selectedConvenio === '16' && ['2', 'op2_consultar_guia'].includes(importRotina) && (
+            <div className="md:col-span-6">
+              <label className="block text-sm font-medium text-text-secondary mb-1">Nº da Guia / Solicitação *</label>
+              <Input
+                type="text"
+                value={caesanOp2Guia}
+                onChange={e => setCaesanOp2Guia(e.target.value)}
+                placeholder="Ex: 882989"
+              />
+            </div>
+          )}
+
           {selectedConvenio === '16' && importRotina === 'op1_autorizacao' && (
             <>
               <div className="md:col-span-12">
@@ -2015,6 +2183,14 @@ export default function Importacoes() {
                   <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">{formatDateTime(job.created_at)}</td>
                   <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">
                     {job.rotina || 'Padrão'}
+                    {isReconcileJob(job.params) && (
+                      <span
+                        className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/30"
+                        title="Job criado automaticamente pela re-checagem de solicitações pendentes (sistema, não criado manualmente)."
+                      >
+                        🔄 Re-checagem automática
+                      </span>
+                    )}
                     {hasCapturadaPorOutroPrestador(job) && (
                       <span
                         className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30"
@@ -2077,9 +2253,22 @@ export default function Importacoes() {
                     })()}
                   </td>
                   <td className="px-6 py-4 text-sm text-text-secondary">{job.attempts}</td>
-                  <td className="px-6 py-4 text-sm text-text-secondary font-mono">{calculateDuration(job.created_at, job.updated_at)}</td>
+                  <td className="px-6 py-4 text-sm text-text-secondary font-mono">
+                    {calculateDuration(
+                      job.created_at,
+                      (job.status === 'processing' || job.status === 'pending') ? new Date().toISOString() : job.updated_at
+                    )}
+                  </td>
                   <td className="px-6 py-4 text-sm">
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => loadJobLogs(job)}
+                        title="Ver Logs e Progresso do Worker"
+                        className="p-1.5 text-slate-400 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors"
+                      >
+                        <Terminal size={15} />
+                      </button>
                       {(job.excel_url || job.result_data?.excel_url) && (
                         <a
                           href={job.excel_url || job.result_data?.excel_url}
@@ -2437,6 +2626,89 @@ export default function Importacoes() {
           </Card>
         </div>
       )}
+
+      {/* Modal de Logs e Progresso do Worker por Job */}
+      {jobLogsModal && (() => {
+        const d = jobLogsModal.detail || jobLogsModal.job || {};
+        const logs = jobLogsModal.logs || [];
+        return (
+          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+            <Card className="max-w-4xl w-full max-h-[90vh] flex flex-col pt-4 px-6 pb-6">
+              <div className="flex justify-between items-start gap-4 mb-4">
+                <div>
+                  <h3 className="text-xl font-bold text-text-primary flex items-center gap-2">
+                    <Terminal size={18} className="text-blue-400" />
+                    Job #{d.id} — {d.rotina || 'Padrão'}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary mt-1">
+                    <span>Status: <strong className="text-text-primary">{d.status}</strong></span>
+                    {d.locked_by && <span>Worker/Slot: <strong className="font-mono text-blue-300">{d.locked_by}</strong></span>}
+                    <span>Tentativas: <strong>{d.attempts ?? 0}</strong></span>
+                    <span>Criado: <strong>{formatDateTime(d.created_at)}</strong></span>
+                    <span>Atualizado: <strong>{formatDateTime(d.updated_at)}</strong></span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => loadJobLogs(jobLogsModal.job)}
+                    disabled={jobLogsModal.loading}
+                  >
+                    <RefreshCcw size={13} className={`mr-1 ${jobLogsModal.loading ? 'animate-spin' : ''}`} /> Atualizar
+                  </Button>
+                  <button
+                    onClick={() => setJobLogsModal(null)}
+                    className="p-1.5 text-text-secondary hover:text-red-400 rounded-lg transition-colors"
+                    title="Fechar"
+                  >
+                    <XCircle size={20} />
+                  </button>
+                </div>
+              </div>
+
+              {d.error_message && (
+                <div className="mb-3 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 font-mono whitespace-pre-wrap">
+                  {d.error_message}
+                </div>
+              )}
+
+              {d.result_data && (
+                <div className="mb-3 p-3 rounded-lg bg-slate-900/70 border border-border text-xs">
+                  <div className="text-[11px] font-semibold uppercase text-slate-400 mb-1">Resumo do Resultado</div>
+                  <pre className="text-[11px] text-slate-300 font-mono max-h-28 overflow-auto whitespace-pre-wrap">
+                    {typeof d.result_data === 'string' ? d.result_data : JSON.stringify(d.result_data, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto border border-border rounded-lg bg-slate-950/70 p-3 space-y-1.5">
+                {logs.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-text-secondary">
+                    {jobLogsModal.loading
+                      ? 'Carregando logs do job...'
+                      : 'Nenhum log registrado para este job até o momento.'}
+                  </div>
+                ) : (
+                  logs.map((log) => (
+                    <div key={log.id} className="flex items-start gap-2.5 text-xs border-b border-slate-800/60 pb-1.5 last:border-0">
+                      <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {formatDateTime(log.created_at)}
+                      </span>
+                      <Badge variant={log.level === 'ERROR' ? 'error' : log.level === 'WARN' ? 'warning' : 'info'}>
+                        {log.level}
+                      </Badge>
+                      <span className="font-mono text-slate-200 whitespace-pre-wrap break-words flex-1">
+                        {log.message}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </Card>
+          </div>
+        );
+      })()}
     </div>
   );
 }

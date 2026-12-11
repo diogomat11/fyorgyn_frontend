@@ -20,6 +20,7 @@ export default function LoteItens() {
 
     const [autoEnvio, setAutoEnvio] = useState(false);
     const [conferindoTodos, setConferindoTodos] = useState(false);
+    const [removendoTodos, setRemovendoTodos] = useState(false);
     const [enviandoAmil, setEnviandoAmil] = useState(false);
     const [importandoCodigos, setImportandoCodigos] = useState(false);
 
@@ -121,6 +122,36 @@ export default function LoteItens() {
         return Array.from(set).sort((a, b) => a.localeCompare(b));
     }, [itensLote]);
 
+    const profissionaisAmilOpcoes = useMemo(() => {
+        const opts = [];
+        profissionaisAmil.forEach(p => {
+            const mapa = p.codigo_amil_por_cbo && typeof p.codigo_amil_por_cbo === 'object'
+                ? Object.entries(p.codigo_amil_por_cbo).filter(([c]) => String(c || '').trim())
+                : [];
+            if (mapa.length > 0) {
+                mapa.sort(([a], [b]) => String(a).localeCompare(String(b))).forEach(([cbo, cod]) => {
+                    opts.push({
+                        key: `${p.id}::${cbo}`,
+                        id: p.id,
+                        nome: p.nome,
+                        cbo: String(cbo).trim(),
+                        codigo_amil: String(cod || p.codigo_amil || '').trim(),
+                    });
+                });
+            } else {
+                const cboUnico = String(p.CBO || '').trim();
+                opts.push({
+                    key: `${p.id}::${cboUnico}`,
+                    id: p.id,
+                    nome: p.nome,
+                    cbo: cboUnico,
+                    codigo_amil: String(p.codigo_amil || '').trim(),
+                });
+            }
+        });
+        return opts;
+    }, [profissionaisAmil]);
+
     // Detecta Risco de Glosa: mesmo profissional alocado > 1x na mesma data + horário
     const conflitosGlosaMap = useMemo(() => {
         const counts = {};
@@ -138,16 +169,16 @@ export default function LoteItens() {
         return counts;
     }, [itensLote, isAmilLote]);
 
-    // Detecta Risco de Glosa: senha da AMIL usada em mais de uma GUIA distinta
-    // (a senha é única por guia — itens da MESMA guia compartilham a senha e não contam)
+    // Detecta Risco de Glosa: senha da AMIL repetida em 2+ itens do lote
     const senhasDuplicadasMap = useMemo(() => {
         const map = {};
         if (!isAmilLote) return map;
         itensLote.forEach(it => {
             const senha = (it.senha || '').trim();
             if (!senha) return;
-            if (!map[senha]) map[senha] = new Set();
-            if (it.Guia) map[senha].add(it.Guia);
+            if (!map[senha]) map[senha] = { count: 0, guias: new Set() };
+            map[senha].count += 1;
+            if (it.Guia) map[senha].guias.add(it.Guia);
         });
         return map;
     }, [itensLote, isAmilLote]);
@@ -197,13 +228,19 @@ export default function LoteItens() {
         return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
     };
 
+    const normalizarCboGlosa = (cbo) => {
+        const c = String(cbo || '').trim();
+        return c === '223910' ? '223810' : c;
+    };
+
     const getRiscosPorColuna = (it) => {
         if (!isAmilLote) {
-            return { data: [], profissional: [], horaIni: [], horaFim: [], codFat: [], senha: [], todos: [] };
+            return { data: [], profissional: [], cbo: [], horaIni: [], horaFim: [], codFat: [], senha: [], todos: [] };
         }
         const conflito = getConflitoCount(it);
         const data = [];
         const profissional = [];
+        const cbo = [];
         const horaIni = [];
         const horaFim = [];
         const codFat = [];
@@ -246,18 +283,27 @@ export default function LoteItens() {
             codFat.push(`Cód. Faturamento igual ao de Autorização (${codFatVal})`);
         }
 
+        const cboAtual = (it.profissional_cbo || it.portal_meta?.cbo || '').trim();
+        const cboEsperado = (it.codigo_autorizacao_cbo || '').trim();
+        if (it.id_corpo_clinico && !cboAtual) {
+            cbo.push('Profissional sem CBO definido');
+        } else if (cboEsperado && cboAtual && normalizarCboGlosa(cboAtual) !== normalizarCboGlosa(cboEsperado)) {
+            cbo.push(`CBO (${cboAtual}) diverge do esperado (${cboEsperado}) para o cód. autorização ${codAutVal || '-'}`);
+        }
+
         const senhaVal = (it.senha || '').trim();
-        const guiasDaSenha = senhaVal ? senhasDuplicadasMap[senhaVal] : null;
-        if (guiasDaSenha && guiasDaSenha.size > 1) {
-            senha.push(`Senha usada em ${guiasDaSenha.size} guias deste lote (senha deve ser única)`);
+        const infoSenha = senhaVal ? senhasDuplicadasMap[senhaVal] : null;
+        if (infoSenha && infoSenha.count > 1) {
+            const detalheGuias = infoSenha.guias.size > 1 ? ` em ${infoSenha.guias.size} guias` : '';
+            senha.push(`Senha em duplicidade (${infoSenha.count}x neste lote${detalheGuias})`);
         }
         const linhaDuplicada = getLinhaDuplicadaCount(it);
         if (linhaDuplicada > 1) {
             senha.push(`Linha duplicada: mesmo procedimento/data/horário ${linhaDuplicada}x nesta guia`);
         }
 
-        const todos = Array.from(new Set([...data, ...profissional, ...horaIni, ...horaFim, ...codFat, ...senha]));
-        return { data, profissional, horaIni, horaFim, codFat, senha, todos };
+        const todos = Array.from(new Set([...data, ...profissional, ...cbo, ...horaIni, ...horaFim, ...codFat, ...senha]));
+        return { data, profissional, cbo, horaIni, horaFim, codFat, senha, todos };
     };
 
     const getMotivosGlosa = (it) => getRiscosPorColuna(it).todos;
@@ -322,7 +368,9 @@ export default function LoteItens() {
                     const statusComoInt = item.status_conferencia && letraParaInt[item.status_conferencia]
                         ? letraParaInt[item.status_conferencia]
                         : item.StatusConferencia?.toString();
-                    matchStatusConf = filtroStatusConf === 'I' ? item.status_conferencia === 'I' : statusComoInt === filtroStatusConf;
+                    matchStatusConf = ['I', 'F'].includes(filtroStatusConf)
+                        ? item.status_conferencia === filtroStatusConf
+                        : statusComoInt === filtroStatusConf;
                 }
             }
 
@@ -399,7 +447,8 @@ export default function LoteItens() {
     const totalItens = filteredItens.length;
     const totalStatus67 = filteredItens.filter(i => i.StatusConferencia == 67).length;
     const totalValorConferidos = filteredItens.filter(i => i.StatusConferencia == 67).reduce((acc, i) => acc + (i.ValorProcedimento || 0), 0);
-    const totalStatus78 = filteredItens.filter(i => i.StatusConferencia == 78).length;
+    const totalStatus78 = filteredItens.filter(i => i.StatusConferencia == 78 && i.status_conferencia !== 'F').length;
+    const totalForaPrazo = filteredItens.filter(i => i.status_conferencia === 'F').length;
     const totalStatus82 = filteredItens.filter(i => i.StatusConferencia == 82).length;
     const totalConciliados = filteredItens.filter(i => i.StatusConciliacao?.toLowerCase() === 'conciliado').length;
     const totalRiscosGlosa = useMemo(() => itensLote.filter(i => getMotivosGlosa(i).length > 0).length, [itensLote, conflitosGlosaMap, isAmilLote]);
@@ -421,13 +470,14 @@ export default function LoteItens() {
                 return mapAmil[item.situacao_portal] || 'Em digitação';
             }
             if (item.status_conferencia === 'I') return 'Inapto (sem data)';
+            if (item.status_conferencia === 'F') return 'Fora do Prazo (expirado)';
             if (item.status_conferencia === 'A') return 'Aceito';
             if (item.status_conferencia === 'P') return 'Pendente';
             if (item.status_conferencia === 'R') return 'Recusado';
             return item.StatusConferencia == 67 ? 'Conferido' : item.StatusConferencia == 78 ? 'Não Conferido' : item.StatusConferencia == 82 ? 'Removido' : item.StatusConferencia;
         };
         const headers = isAmilLote
-            ? ['Detalhe ID', 'Pedido (Guia)', 'Guia Prestador', 'Senha', 'Beneficiário', 'Nome', 'Data Realização', 'Hora Início', 'Hora Fim', 'Profissional', 'Cód. AMIL Prof.', 'Cód. Faturamento', 'Valor', 'Status Conf.', 'Conciliação']
+            ? ['Detalhe ID', 'Pedido (Guia)', 'Guia Prestador', 'Senha', 'Beneficiário', 'Nome', 'Data Realização', 'Hora Início', 'Hora Fim', 'Profissional', 'Cód. AMIL Prof.', 'CBO', 'Cód. Faturamento', 'Valor', 'Status Conf.', 'Conciliação']
             : ['Detalhe ID', 'Guia', 'Beneficiário', 'Nome', 'Data Realização', 'Valor', 'Status Conf.', 'Conciliação', 'Anexo'];
         const csvContent = [headers.join(';')].concat(filteredItens.map(item => (
             isAmilLote ? [
@@ -442,6 +492,7 @@ export default function LoteItens() {
                 item.hora_fim || '',
                 item.profissional_nome || '',
                 item.profissional_codigo_amil || '',
+                item.profissional_cbo || item.portal_meta?.cbo || '',
                 item.cod_procedimento_fat || '',
                 item.ValorProcedimento || 0,
                 statusLabel(item),
@@ -496,6 +547,11 @@ export default function LoteItens() {
         if (isAmilLote) return; // Status AMIL é controlado pelo retorno do portal
         if (item.status_conferencia === 'I') {
             alert('Item Inapto (sem data de realização) — o status não pode ser alterado manualmente.');
+            return;
+        }
+        if (item.status_conferencia === 'F') {
+            alert('Guia com prazo de faturamento expirado no portal — o portal não permite mais nenhuma ação neste item.'
+                + (item.portal_meta?.fora_prazo?.erro ? `\n\nPortal: ${item.portal_meta.fora_prazo.erro}` : ''));
             return;
         }
         let nextStatus = 78;
@@ -558,6 +614,10 @@ export default function LoteItens() {
             alert('Item Inapto (sem data de realização) — não pode ser enviado ao portal.');
             return;
         }
+        if (item.status_conferencia === 'F') {
+            alert('Guia com prazo de faturamento expirado no portal — o portal não permite mais nenhuma ação neste item.');
+            return;
+        }
         try {
             await api.put(`/lotes/itens/${item.id}`, { auto_envio: true });
             alert(`Job de conferência (OP18) enviado com sucesso para o item ${item.detalheId}!`);
@@ -567,20 +627,56 @@ export default function LoteItens() {
     };
 
     const handleConferirTodos = async () => {
-        const itensPendentes = filteredItens.filter(i => i.StatusConferencia !== 67 && i.status_conferencia !== 'I');
+        // Inaptos e Fora do Prazo ficam de fora (portal não permite ação)
+        const itensPendentes = filteredItens.filter(i => i.StatusConferencia !== 67 && !['I', 'F'].includes(i.status_conferencia));
         if (itensPendentes.length === 0) {
             alert('Todos os itens elegíveis já estão conferidos.');
             return;
         }
-        if (!window.confirm(`Confirmar "Conferido" para ${itensPendentes.length} item(ns)?`)) return;
+        if (!window.confirm(
+            `Confirmar "Conferido" para ${itensPendentes.length} item(ns)?` +
+            (autoEnvio ? '\nJobs de conferência (OP18) serão criados automaticamente para cada item.' : '')
+        )) return;
         setConferindoTodos(true);
-        for (const item of itensPendentes) {
-            try {
-                await api.put(`/lotes/itens/${item.id}`, { status_conferencia: 67, auto_envio: autoEnvio });
-                setItensLote(prev => prev.map(i => i.id === item.id ? { ...i, StatusConferencia: 67, status_conferencia: 'A' } : i));
-            } catch { /* segue */ }
+        try {
+            const { data } = await api.post(`/lotes/${lote.id_lote}/itens/acao-lote`, {
+                item_ids: itensPendentes.map(i => i.id),
+                status_conferencia: 67,
+                auto_envio: autoEnvio
+            });
+            const idsAtualizados = new Set(data.atualizados_ids || []);
+            setItensLote(prev => prev.map(i => idsAtualizados.has(i.id) ? { ...i, StatusConferencia: 67, status_conferencia: 'A' } : i));
+        } catch (e) {
+            alert(e.response?.data?.detail || 'Erro ao conferir itens em lote.');
+        } finally {
+            setConferindoTodos(false);
         }
-        setConferindoTodos(false);
+    };
+
+    const handleRemoverTodos = async () => {
+        const itensElegiveis = filteredItens.filter(i => i.StatusConferencia !== 82 && !['I', 'F', 'R'].includes(i.status_conferencia));
+        if (itensElegiveis.length === 0) {
+            alert('Nenhum item elegível para remover nos filtros atuais.');
+            return;
+        }
+        if (!window.confirm(
+            `Confirmar "Removido / Recusado" para ${itensElegiveis.length} item(ns) filtrado(s)?` +
+            (autoEnvio ? '\nJobs de remoção (OP18) serão criados automaticamente para cada item.' : '')
+        )) return;
+        setRemovendoTodos(true);
+        try {
+            const { data } = await api.post(`/lotes/${lote.id_lote}/itens/acao-lote`, {
+                item_ids: itensElegiveis.map(i => i.id),
+                status_conferencia: 82,
+                auto_envio: autoEnvio
+            });
+            const idsAtualizados = new Set(data.atualizados_ids || []);
+            setItensLote(prev => prev.map(i => idsAtualizados.has(i.id) ? { ...i, StatusConferencia: 82, status_conferencia: 'R' } : i));
+        } catch (e) {
+            alert(e.response?.data?.detail || 'Erro ao remover itens em lote.');
+        } finally {
+            setRemovendoTodos(false);
+        }
     };
 
     const handleSyncLote = async () => {
@@ -721,14 +817,27 @@ export default function LoteItens() {
                             </button>
                         </>
                     ) : (
-                        <button
-                            onClick={handleConferirTodos}
-                            disabled={conferindoTodos || filteredItens.filter(i => i.StatusConferencia !== 67 && i.status_conferencia !== 'I').length === 0}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 rounded-lg border border-emerald-600/30 text-xs transition-colors disabled:opacity-50"
-                        >
-                            <CheckCircle size={14} />
-                            {conferindoTodos ? 'Conferindo...' : `Conferir todos (${filteredItens.filter(i => i.StatusConferencia !== 67 && i.status_conferencia !== 'I').length})`}
-                        </button>
+                        <>
+                            <button
+                                onClick={handleConferirTodos}
+                                disabled={conferindoTodos || removendoTodos || filteredItens.filter(i => i.StatusConferencia !== 67 && !['I', 'F'].includes(i.status_conferencia)).length === 0}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 rounded-lg border border-emerald-600/30 text-xs transition-colors disabled:opacity-50"
+                            >
+                                <CheckCircle size={14} />
+                                {conferindoTodos ? 'Conferindo...' : `Conferir todos (${filteredItens.filter(i => i.StatusConferencia !== 67 && !['I', 'F'].includes(i.status_conferencia)).length})`}
+                            </button>
+                            {Number(lote?.id_convenio) === 6 && (
+                                <button
+                                    onClick={handleRemoverTodos}
+                                    disabled={removendoTodos || conferindoTodos || filteredItens.filter(i => i.StatusConferencia !== 82 && !['I', 'F', 'R'].includes(i.status_conferencia)).length === 0}
+                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600/20 text-red-400 hover:bg-red-600/30 rounded-lg border border-red-600/30 text-xs transition-colors disabled:opacity-50"
+                                    title={`Marcar todos os itens filtrados como Removido/Recusado (Inaptos e Fora do Prazo ficam de fora)${autoEnvio ? ' e criar Jobs OP18' : ''}`}
+                                >
+                                    <XCircle size={14} />
+                                    {removendoTodos ? 'Removendo...' : `Remover todos (${filteredItens.filter(i => i.StatusConferencia !== 82 && !['I', 'F', 'R'].includes(i.status_conferencia)).length})`}
+                                </button>
+                            )}
+                        </>
                     )}
                     <button
                         onClick={handleSyncLote}
@@ -788,6 +897,19 @@ export default function LoteItens() {
                             <span className="text-[11px] text-amber-500/80 uppercase font-semibold">{isAmilLote ? 'Em Digitação' : 'Não Conferido'}</span>
                             <span className="text-xl font-bold text-amber-400 mt-0.5">{totalStatus78}</span>
                         </button>
+                        {!isAmilLote && (
+                            <button
+                                type="button"
+                                onClick={() => setFiltroStatusConf(prev => prev === 'F' ? '' : 'F')}
+                                className={`bg-orange-500/10 hover:bg-orange-500/20 p-2.5 rounded-lg border flex flex-col items-center transition-all ${
+                                    filtroStatusConf === 'F' ? 'border-orange-400 ring-1 ring-orange-400/50' : 'border-orange-500/20'
+                                }`}
+                                title="Guias com prazo de faturamento expirado no portal — nenhuma ação é permitida"
+                            >
+                                <span className="text-[11px] text-orange-500/80 uppercase font-semibold">Fora do Prazo</span>
+                                <span className="text-xl font-bold text-orange-400 mt-0.5">{totalForaPrazo}</span>
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={() => isAmilLote ? setFiltroRiscoGlosa(prev => !prev) : setFiltroStatusConf(prev => prev === '82' ? '' : '82')}
@@ -899,6 +1021,7 @@ export default function LoteItens() {
                                         <option value="78">Pendente / Não Conferido</option>
                                         <option value="82">Recusado / Removido</option>
                                         <option value="I">Inapto (sem data)</option>
+                                        <option value="F">Fora do Prazo (expirado)</option>
                                     </>
                                 )}
                             </select>
@@ -986,6 +1109,7 @@ export default function LoteItens() {
                                     {isAmilLote && <th className="px-2 py-3 w-[104px]">Início</th>}
                                     {isAmilLote && <th className="px-2 py-3 w-[104px]">Fim</th>}
                                     {isAmilLote && <th className="px-2.5 py-3 min-w-[225px] w-[245px]">Profissional</th>}
+                                    {isAmilLote && <th className="px-2 py-3 w-[84px]">CBO</th>}
                                     {isAmilLote && <th className="px-2.5 py-3 w-[116px]">Cód. Fat.</th>}
                                     <th className="px-2.5 py-3 w-[88px]">Valor</th>
                                     <th className="px-2 py-3 w-[62px] text-center cursor-pointer hover:text-slate-200" onClick={() => handleSort('status_conf')}>Status</th>
@@ -997,7 +1121,7 @@ export default function LoteItens() {
                             <tbody className="divide-y divide-slate-700/50">
                                 {sortedItens.length === 0 ? (
                                     <tr>
-                                        <td colSpan={isAmilLote ? '11' : '10'} className="px-4 py-8 text-center text-slate-500">
+                                        <td colSpan={isAmilLote ? '12' : '10'} className="px-4 py-8 text-center text-slate-500">
                                             Nenhum item encontrado.
                                         </td>
                                     </tr>
@@ -1158,42 +1282,88 @@ export default function LoteItens() {
                                                         </div>
                                                     </td>
                                                 )}
-                                                {isAmilLote && (
-                                                    <td className="px-2.5 py-2 min-w-[225px] w-[245px]">
-                                                        <div className="flex items-center gap-1.5">
-                                                            <select
-                                                                value={item.id_corpo_clinico || ''}
-                                                                onChange={(e) => {
-                                                                    const idProf = e.target.value ? parseInt(e.target.value, 10) : 0;
-                                                                    const profSel = profissionaisAmil.find(p => p.id === idProf);
-                                                                    handleSaveAmilCampo(
-                                                                        item,
-                                                                        { id_corpo_clinico: idProf },
-                                                                        { id_corpo_clinico: idProf || null, profissional_nome: profSel?.nome || null }
-                                                                    );
-                                                                }}
-                                                                className={`bg-slate-900 border rounded px-2 py-1 text-xs text-slate-200 w-full min-w-[195px] ${
-                                                                    riscos.profissional.length > 0 ? 'border-red-500/75' : 'border-slate-700'
-                                                                }`}
-                                                            >
-                                                                <option value="">{item.profissional_nome || 'Selecione...'}</option>
-                                                                {profissionaisAmil.map(p => (
-                                                                    <option key={p.id} value={p.id}>
-                                                                        {p.nome}{p.codigo_amil ? ` (${p.codigo_amil})` : ''}
-                                                                    </option>
-                                                                ))}
-                                                            </select>
-                                                            {riscos.profissional.length > 0 && (
-                                                                <span
-                                                                    className="text-red-500 cursor-help shrink-0"
-                                                                    title={`Risco de Glosa: ${riscos.profissional.join(' | ')}`}
-                                                                >
-                                                                    <AlertTriangle size={15} />
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                )}
+                                                {isAmilLote && (() => {
+                                                    const cboItem = (item.profissional_cbo || item.portal_meta?.cbo || '').trim();
+                                                    const valorSelect = item.id_corpo_clinico
+                                                        ? (profissionaisAmilOpcoes.some(o => o.key === `${item.id_corpo_clinico}::${cboItem}`)
+                                                            ? `${item.id_corpo_clinico}::${cboItem}`
+                                                            : (profissionaisAmilOpcoes.find(o => o.id === item.id_corpo_clinico)?.key || ''))
+                                                        : '';
+                                                    return (
+                                                        <>
+                                                            <td className="px-2.5 py-2 min-w-[225px] w-[245px]">
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <select
+                                                                        value={valorSelect}
+                                                                        onChange={(e) => {
+                                                                            const raw = e.target.value;
+                                                                            if (!raw) {
+                                                                                handleSaveAmilCampo(
+                                                                                    item,
+                                                                                    { id_corpo_clinico: 0, cbo: '' },
+                                                                                    { id_corpo_clinico: null, profissional_nome: null, profissional_cbo: null, profissional_codigo_amil: null }
+                                                                                );
+                                                                                return;
+                                                                            }
+                                                                            const [idStr, cboStr = ''] = raw.split('::');
+                                                                            const idProf = parseInt(idStr, 10);
+                                                                            const profSel = profissionaisAmilOpcoes.find(p => p.key === raw);
+                                                                            handleSaveAmilCampo(
+                                                                                item,
+                                                                                { id_corpo_clinico: idProf, cbo: cboStr },
+                                                                                {
+                                                                                    id_corpo_clinico: idProf || null,
+                                                                                    profissional_nome: profSel?.nome || null,
+                                                                                    profissional_cbo: cboStr || null,
+                                                                                    profissional_codigo_amil: profSel?.codigo_amil || null,
+                                                                                    portal_meta: { ...(item.portal_meta || {}), cbo: cboStr || null },
+                                                                                }
+                                                                            );
+                                                                        }}
+                                                                        className={`bg-slate-900 border rounded px-2 py-1 text-xs text-slate-200 w-full min-w-[195px] ${
+                                                                            riscos.profissional.length > 0 ? 'border-red-500/75' : 'border-slate-700'
+                                                                        }`}
+                                                                    >
+                                                                        <option value="">{item.profissional_nome || 'Selecione...'}</option>
+                                                                        {profissionaisAmilOpcoes.map(p => (
+                                                                            <option key={p.key} value={p.key}>
+                                                                                {p.nome}{p.cbo ? ` — CBO ${p.cbo}` : ''}{p.codigo_amil ? ` (${p.codigo_amil})` : ''}
+                                                                            </option>
+                                                                        ))}
+                                                                    </select>
+                                                                    {riscos.profissional.length > 0 && (
+                                                                        <span
+                                                                            className="text-red-500 cursor-help shrink-0"
+                                                                            title={`Risco de Glosa: ${riscos.profissional.join(' | ')}`}
+                                                                        >
+                                                                            <AlertTriangle size={15} />
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-2 py-2 w-[84px]">
+                                                                <div className="flex items-center gap-1">
+                                                                    <span
+                                                                        className={`font-mono text-xs ${
+                                                                            riscos.cbo.length > 0 ? 'text-red-400 font-semibold' : 'text-slate-300'
+                                                                        }`}
+                                                                        title={item.codigo_autorizacao_cbo ? `CBO esperado pela guia: ${item.codigo_autorizacao_cbo}` : undefined}
+                                                                    >
+                                                                        {cboItem || '-'}
+                                                                    </span>
+                                                                    {riscos.cbo.length > 0 && (
+                                                                        <span
+                                                                            className="text-red-500 cursor-help shrink-0"
+                                                                            title={`Risco de Glosa: ${riscos.cbo.join(' | ')}`}
+                                                                        >
+                                                                            <AlertTriangle size={14} />
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                        </>
+                                                    );
+                                                })()}
                                                 {isAmilLote && (
                                                     <td className="px-3 py-2">
                                                         <div className="flex items-center gap-1">
@@ -1232,6 +1402,15 @@ export default function LoteItens() {
                                                     ) : item.status_conferencia === 'I' ? (
                                                         <span className="inline-flex items-center text-slate-500 cursor-help" title="Inapto (sem data de realização)">
                                                             <XCircle size={16} />
+                                                        </span>
+                                                    ) : item.status_conferencia === 'F' ? (
+                                                        <span
+                                                            className="inline-flex items-center text-amber-500 cursor-help"
+                                                            title={item.portal_meta?.fora_prazo?.erro
+                                                                ? `Portal: ${item.portal_meta.fora_prazo.erro}`
+                                                                : 'Fora do Prazo: guia com prazo de faturamento expirado — nenhuma ação é permitida'}
+                                                        >
+                                                            <AlertTriangle size={16} />
                                                         </span>
                                                     ) : (
                                                         <button onClick={() => handleStatusClick(item)} title="Clique para alternar status">
@@ -1272,9 +1451,9 @@ export default function LoteItens() {
                                                 <td className="px-3 py-2 text-right">
                                                     <button
                                                         onClick={() => handleSendItem(item)}
-                                                        disabled={item.status_conferencia === 'I'}
+                                                        disabled={['I', 'F'].includes(item.status_conferencia)}
                                                         className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded transition-colors disabled:opacity-30"
-                                                        title={isAmilLote ? 'Enviar item (OP6 AMIL)' : 'Enviar Job de Conferência OP18'}
+                                                        title={isAmilLote ? 'Enviar item (OP6 AMIL)' : item.status_conferencia === 'F' ? 'Guia fora do prazo — o portal não permite mais nenhuma ação' : 'Enviar Job de Conferência OP18'}
                                                     >
                                                         <Send size={14} />
                                                     </button>

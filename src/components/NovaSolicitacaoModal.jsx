@@ -4,6 +4,7 @@ import api from '../services/api';
 import SearchableSelect from './SearchableSelect';
 import Button from './ui/Button';
 import { Input, Select } from './ui/Input';
+import { fetchAllCarteirinhas } from '../utils/fetchAllCarteirinhas';
 
 const TIPOS_ANEXO = [
     { value: 'Pedido Médico',          label: 'Pedido Médico (RM)'           },
@@ -89,8 +90,10 @@ export default function NovaSolicitacaoModal({ isOpen, onClose, onSuccess, initi
 
     useEffect(() => {
         if (formData.id_convenio) {
-            api.get(`/carteirinhas/?id_convenio=${formData.id_convenio}&limit=1000`)
-                .then(res => setCarteirinhas(res.data.data || res.data))
+            // Busca paginada até o total: limit=1000 cortava alfabeticamente e
+            // pacientes depois do corte não apareciam ao digitar no dropdown.
+            fetchAllCarteirinhas({ idConvenio: formData.id_convenio })
+                .then(setCarteirinhas)
                 .catch(console.error);
             // Buscar procedimentos do convênio
             api.get(`/convenios/${formData.id_convenio}/procedimentos`)
