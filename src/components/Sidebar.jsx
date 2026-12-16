@@ -17,7 +17,7 @@ export default function Sidebar() {
         if (['/guias', '/autorizacoes/itens', '/pei', '/terapias', '/agenda-fixa'].includes(path)) return 'autorizacoes';
         if (['/docs/relatorios-medicos', '/docs/avaliacao-inicial', '/docs/relatorios-pts'].includes(path)) return 'docs_autorizacao';
         if (['/agendamentos', '/faturamento/execucoes', '/execucoes', '/pipeline', '/faturamento/lotes', '/faturamento/agendamentos', '/faturamento/conciliacao', '/faturamento/protocolo', '/faturamento/recurso-glosa'].includes(path) || path.startsWith('/faturamento/lotes/')) return 'faturamento';
-        if (['/gestao-integradores', '/gestao-convenios', '/prioridades', '/clientes'].includes(path)) return 'administracao';
+        if (['/gestao-integradores', '/gestao-mapeamentos', '/gestao-convenios', '/prioridades', '/clientes'].includes(path)) return 'administracao';
         return 'autorizacoes'; // Default
     });
 
@@ -202,6 +202,7 @@ export default function Sidebar() {
                         {openSection === 'administracao' && (
                             <div className="flex flex-col ml-6 pl-3 border-l border-slate-700 space-y-1 mt-1">
                                 <Link to="/gestao-integradores" className={getLinkClass('/gestao-integradores')}>Gestão Integradores</Link>
+                                <Link to="/gestao-mapeamentos" className={getLinkClass('/gestao-mapeamentos')}>Gestão Mapeamentos</Link>
                                 <Link to="/gestao-convenios" className={getLinkClass('/gestao-convenios')}>Gestão Convênios</Link>
                                 <Link to="/prioridades" className={getLinkClass('/prioridades')}>Regras de Prioridade</Link>
                                 <Link to="/clientes" className={getLinkClass('/clientes')}>Clientes (Admin)</Link>

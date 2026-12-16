@@ -22,6 +22,7 @@ import GestaoUsuarios from './pages/GestaoUsuarios';
 import CorpoClinico from './pages/CorpoClinico';
 import GestaoConvenios from './pages/GestaoConvenios';
 import GestaoIntegradores from './pages/GestaoIntegradores';
+import GestaoMapeamentos from './pages/GestaoMapeamentos';
 import PipelineAgendamentos from './pages/PipelineAgendamentos';
 import AgendaFixa from './pages/AgendaFixa';
 import GestaoUnidades from './pages/GestaoUnidades';
@@ -155,6 +156,12 @@ export default function App() {
         <Route path="/gestao-integradores" element={
           <AdminRoute>
             <GestaoIntegradores />
+          </AdminRoute>
+        } />
+
+        <Route path="/gestao-mapeamentos" element={
+          <AdminRoute>
+            <GestaoMapeamentos />
           </AdminRoute>
         } />
 
