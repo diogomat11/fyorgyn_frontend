@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
-import { 
-    Building2, Plus, X, Trash2, Loader2, ShieldAlert, Cpu, GitBranch, 
+import tissApi from '../services/tiss';
+import {
+    Building2, Plus, X, Trash2, Loader2, ShieldAlert, Cpu, GitBranch,
     Check, AlertCircle, Zap, Hand, Settings, ArrowDown, ArrowUp, Edit3, Play,
     GitCommit, Network, CornerDownRight, Split, Printer, FileText, RotateCcw,
-    Layers, ArrowRight, Ban
+    Layers, ArrowRight, Ban, FileCode2
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
@@ -38,6 +39,102 @@ export default function GestaoConvenios() {
     const [searchConv, setSearchConv] = useState('');
 
     const [activeTab, setActiveTab] = useState('mapeamento_integrador');
+
+    // Config TISS por convênio (plano E7; backend E6.6 GET/PUT /tiss/config):
+    // vigências de versão TISS/TUSS + política de guia. `tissForms` guarda o
+    // form de edição por id_convenio (novo objeto → nova vigência; mesma
+    // vigencia_inicio → atualiza metadados da vigência existente).
+    const [tissConfigs, setTissConfigs] = useState([]);
+    const [tissForms, setTissForms] = useState({});
+    const [ansForms, setAnsForms] = useState({});
+    const [tissSavingId, setTissSavingId] = useState(null);
+    const [ansSavingId, setAnsSavingId] = useState(null);
+    const [searchTissConv, setSearchTissConv] = useState('');
+
+    const TISS_VERSOES = ['3.05.00', '4.03.00'];
+    const TISS_POLITICAS = ['INDIVIDUAL', 'PACIENTE_DIA', 'SENHA_DIA', 'PROFISSIONAL_DIA'];
+
+    const carregarTissConfigs = async () => {
+        try {
+            const lista = await tissApi.listarConfig();
+            setTissConfigs(lista || []);
+            const forms = {};
+            (lista || []).forEach(c => {
+                if (c.vigente) {
+                    forms[c.id_convenio] = {
+                        ...c,
+                        centro_custo: c.opcoes?.centro_custo || '',
+                    };
+                }
+            });
+            setTissForms(forms);
+        } catch (err) {
+            console.error('Erro ao carregar config TISS:', err);
+        }
+    };
+
+    const handleTissFormChange = (idConvenio, field, value) => {
+        setTissForms(prev => ({
+            ...prev,
+            [idConvenio]: { ...(prev[idConvenio] || {}), [field]: value },
+        }));
+    };
+
+    const handleSalvarRegistroAns = async (conv) => {
+        const regAns = (ansForms[conv.id_convenio] ?? conv.registro_ans ?? '').trim();
+        setAnsSavingId(conv.id_convenio);
+        setError('');
+        setSuccessMsg('');
+        try {
+            await api.put(`/convenios/${conv.id_convenio}`, { registro_ans: regAns });
+            setConvenios(prev => prev.map(c => c.id_convenio === conv.id_convenio ? { ...c, registro_ans: regAns } : c));
+            setMappingData(prev => ({
+                ...prev,
+                convenios: (prev.convenios || []).map(c => c.id_convenio === conv.id_convenio ? { ...c, registro_ans: regAns } : c),
+            }));
+            setSuccessMsg(`Registro ANS do convênio "${conv.nome}" atualizado para "${regAns || '(vazio)'}".`);
+            setTimeout(() => setSuccessMsg(''), 4000);
+        } catch (err) {
+            setError('Erro ao salvar Registro ANS: ' + (err.response?.data?.detail || err.message));
+        } finally {
+            setAnsSavingId(null);
+        }
+    };
+
+    const handleSalvarTissConfig = async (conv) => {
+        const form = tissForms[conv.id_convenio] || {};
+        if (!form.versao_tiss || !form.vigencia_inicio) {
+            alert('Informe a versão TISS e a data de início da vigência.');
+            return;
+        }
+        setTissSavingId(conv.id_convenio);
+        setError('');
+        setSuccessMsg('');
+        try {
+            const opcoesBase = form.opcoes && typeof form.opcoes === 'object' ? { ...form.opcoes } : {};
+            if (form.centro_custo !== undefined) {
+                const cc = String(form.centro_custo || '').trim();
+                if (cc) opcoesBase.centro_custo = cc;
+                else delete opcoesBase.centro_custo;
+            }
+            await tissApi.salvarConfig({
+                id_convenio: conv.id_convenio,
+                versao_tiss: form.versao_tiss,
+                versao_tuss: form.versao_tuss || null,
+                politica_guia: form.politica_guia || null,
+                vigencia_inicio: form.vigencia_inicio,
+                opcoes: Object.keys(opcoesBase).length > 0 ? opcoesBase : null,
+            });
+            await carregarTissConfigs();
+            setSuccessMsg(`Configuração TISS do convênio "${conv.nome}" salva (vigência ${form.vigencia_inicio}).`);
+            setTimeout(() => setSuccessMsg(''), 4000);
+        } catch (err) {
+            setError('Erro ao salvar config TISS: ' + (err.response?.data?.detail || err.message));
+        } finally {
+            setTissSavingId(null);
+        }
+    };
+
 
     // State for Nova Relação Convênio x Integrador Modal
     const [showNewConvModal, setShowNewConvModal] = useState(false);
@@ -142,10 +239,15 @@ export default function GestaoConvenios() {
             setAssignments(assignRes.data || []);
             setWorkflows(wfRes.data || []);
             setUsers(userRes.data || []);
-            setConvenios(convRes.data || []);
+            const convList = convRes.data || [];
+            setConvenios(convList);
+            const initialAns = {};
+            convList.forEach(c => { initialAns[c.id_convenio] = c.registro_ans || ''; });
+            setAnsForms(initialAns);
             setWorkerConvenios(workerRes.data || []);
             setOperacoes(opsRes.data || []);
             setMappingData(mapRes.data || { convenios: [], integradores: [] });
+            await carregarTissConfigs();
         } catch (err) {
             setError('Erro ao carregar dados: ' + (err.response?.data?.detail || err.message));
         } finally {
@@ -557,6 +659,16 @@ export default function GestaoConvenios() {
                 >
                     <Settings className="w-4 h-4" /> Operações do Worker
                 </button>
+                <button
+                    onClick={() => setActiveTab('padrao_tiss')}
+                    className={`px-4 py-2 rounded-lg font-medium text-sm transition-all flex items-center gap-2 whitespace-nowrap ${
+                        activeTab === 'padrao_tiss'
+                            ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30 font-semibold'
+                            : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                >
+                    <FileCode2 className="w-4 h-4" /> Padrão TISS / ANS ({tissConfigs.filter(c => c.vigente).length})
+                </button>
             </div>
 
             {error && (
@@ -614,11 +726,30 @@ export default function GestaoConvenios() {
                             {filteredConvenios.map(conv => (
                                 <Card key={conv.id_convenio} className="p-5 border-slate-800 bg-slate-900/60 hover:border-slate-700 transition-all space-y-4">
                                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/80 pb-3">
-                                        <div className="flex items-center gap-3">
+                                        <div className="flex items-center gap-3 flex-wrap">
                                             <span className="font-mono text-xs px-2.5 py-1 rounded bg-slate-800 text-indigo-400 font-bold">
                                                 ID #{conv.id_convenio}
                                             </span>
                                             <h3 className="font-bold text-lg text-white">{conv.nome}</h3>
+                                            {(() => {
+                                                const vig = tissConfigs.find(t => t.id_convenio === conv.id_convenio && t.vigente);
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setSearchTissConv(String(conv.nome || conv.id_convenio)); setActiveTab('padrao_tiss'); }}
+                                                        className={`px-2 py-0.5 rounded-full text-[11px] font-mono border transition-colors flex items-center gap-1 ${
+                                                            vig
+                                                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30 hover:bg-sky-500/25'
+                                                                : 'bg-slate-800/80 text-slate-400 border-slate-700 hover:text-slate-200'
+                                                        }`}
+                                                        title="Configurar versão TISS, política de guia e Registro ANS deste convênio"
+                                                    >
+                                                        <FileCode2 size={11} />
+                                                        {vig ? `TISS ${vig.versao_tiss}` : 'Configurar TISS'}
+                                                        {conv.registro_ans ? ` · ANS ${conv.registro_ans}` : ' · sem ANS'}
+                                                    </button>
+                                                );
+                                            })()}
                                         </div>
 
                                         <div className="flex items-center gap-3 flex-wrap">
@@ -1031,6 +1162,224 @@ export default function GestaoConvenios() {
                         </table>
                     </div>
                 </Card>
+                </div>
+            )}
+
+            {/* Tab 4: Padrão TISS / ANS por Convênio (E7) */}
+            {activeTab === 'padrao_tiss' && (
+                <div className="space-y-4">
+                    <div className="bg-slate-900/70 p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+                                <FileCode2 className="w-4 h-4 text-sky-400" />
+                                Parametrização TISS / ANS por Convênio (com Vigência Histórica)
+                            </h3>
+                            <p className="text-xs text-slate-400">
+                                Configure o <strong>Registro ANS</strong>, a <strong>Versão TISS/TUSS</strong> e a <strong>Política de Agrupamento de Guia</strong>. Ao informar uma nova data de início de vigência, a vigência anterior é encerrada automaticamente sem sobrescrever o histórico.
+                            </p>
+                        </div>
+                        <input
+                            type="text"
+                            placeholder="Filtrar convênio por nome, ID ou ANS..."
+                            value={searchTissConv}
+                            onChange={e => setSearchTissConv(e.target.value)}
+                            className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 w-full md:w-80 focus:outline-none focus:border-sky-500"
+                        />
+                    </div>
+
+                    {loading ? (
+                        <div className="p-12 flex justify-center items-center text-slate-400 gap-3">
+                            <Loader2 className="w-6 h-6 animate-spin text-sky-500" />
+                            <span>Carregando configurações TISS...</span>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 gap-4">
+                            {convenios
+                                .filter(c => {
+                                    if (!searchTissConv.trim()) return true;
+                                    const q = searchTissConv.toLowerCase();
+                                    return (
+                                        c.nome?.toLowerCase().includes(q)
+                                        || String(c.id_convenio).includes(q)
+                                        || (c.registro_ans || '').toLowerCase().includes(q)
+                                    );
+                                })
+                                .sort((a, b) => {
+                                    const aVig = tissConfigs.some(t => t.id_convenio === a.id_convenio && t.vigente) ? 0 : 1;
+                                    const bVig = tissConfigs.some(t => t.id_convenio === b.id_convenio && t.vigente) ? 0 : 1;
+                                    if (aVig !== bVig) return aVig - bVig;
+                                    return (a.nome || '').localeCompare(b.nome || '');
+                                })
+                                .map(conv => {
+                                    const historico = tissConfigs.filter(t => t.id_convenio === conv.id_convenio);
+                                    const vigente = historico.find(t => t.vigente);
+                                    const form = tissForms[conv.id_convenio] || {
+                                        versao_tiss: '3.05.00',
+                                        versao_tuss: '',
+                                        politica_guia: 'SENHA_DIA',
+                                        vigencia_inicio: new Date().toISOString().slice(0, 10),
+                                        centro_custo: '',
+                                    };
+                                    const ansVal = ansForms[conv.id_convenio] ?? (conv.registro_ans || '');
+                                    const is403 = String(form.versao_tiss || '').startsWith('4.03');
+
+                                    return (
+                                        <Card key={conv.id_convenio} className="p-5 border-slate-800 bg-slate-900/60 space-y-4">
+                                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+                                                <div className="flex items-center gap-2.5 flex-wrap">
+                                                    <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-800 text-sky-400 font-bold">
+                                                        #{conv.id_convenio}
+                                                    </span>
+                                                    <h4 className="font-bold text-base text-white">{conv.nome}</h4>
+                                                    {vigente ? (
+                                                        <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                                            Vigente: TISS {vigente.versao_tiss} ({vigente.politica_guia || 'sem política'}) desde {vigente.vigencia_inicio}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="px-2 py-0.5 rounded-full text-[11px] bg-slate-800 text-slate-400 border border-slate-700">
+                                                            Sem vigência TISS cadastrada
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                {/* Registro ANS inline */}
+                                                <div className="flex items-center gap-2">
+                                                    <label className="text-xs font-semibold text-slate-400 whitespace-nowrap">
+                                                        Registro ANS:
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        inputMode="numeric"
+                                                        maxLength={6}
+                                                        placeholder="ex.: 424188"
+                                                        value={ansVal}
+                                                        onChange={e => setAnsForms(prev => ({ ...prev, [conv.id_convenio]: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                                                        className="w-28 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                                                    />
+                                                    <Button
+                                                        size="sm"
+                                                        variant="secondary"
+                                                        disabled={ansSavingId === conv.id_convenio || ansVal === (conv.registro_ans || '')}
+                                                        onClick={() => handleSalvarRegistroAns(conv)}
+                                                        className="text-xs py-1 px-2.5"
+                                                    >
+                                                        {ansSavingId === conv.id_convenio ? 'Salvando...' : 'Salvar ANS'}
+                                                    </Button>
+                                                </div>
+                                            </div>
+
+                                            {/* Formulário de Vigência TISS */}
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">Versão TISS *</label>
+                                                    <select
+                                                        value={form.versao_tiss || ''}
+                                                        onChange={e => handleTissFormChange(conv.id_convenio, 'versao_tiss', e.target.value)}
+                                                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                                                    >
+                                                        <option value="">Selecione...</option>
+                                                        {TISS_VERSOES.map(v => (
+                                                            <option key={v} value={v}>{v}{v === '4.03.00' ? ' (vigente ANS)' : ''}</option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">Versão TUSS</label>
+                                                    <input
+                                                        type="text"
+                                                        placeholder="ex.: 2026.07"
+                                                        value={form.versao_tuss || ''}
+                                                        onChange={e => handleTissFormChange(conv.id_convenio, 'versao_tuss', e.target.value)}
+                                                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                                                    />
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">Política de Guia</label>
+                                                    <select
+                                                        value={form.politica_guia || ''}
+                                                        onChange={e => handleTissFormChange(conv.id_convenio, 'politica_guia', e.target.value)}
+                                                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                                                    >
+                                                        <option value="">— Padrão —</option>
+                                                        {TISS_POLITICAS.map(p => (
+                                                            <option key={p} value={p}>{p}</option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">Início da Vigência *</label>
+                                                    <input
+                                                        type="date"
+                                                        value={form.vigencia_inicio || ''}
+                                                        onChange={e => handleTissFormChange(conv.id_convenio, 'vigencia_inicio', e.target.value)}
+                                                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                                                    />
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                                                        Centro de Custo {is403 && <span className="text-amber-400">(obrig. 4.03)</span>}
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        placeholder={is403 ? 'Obrigatório na 4.03.00' : 'Opcional'}
+                                                        value={form.centro_custo || ''}
+                                                        onChange={e => handleTissFormChange(conv.id_convenio, 'centro_custo', e.target.value)}
+                                                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                                                    />
+                                                </div>
+
+                                                <div>
+                                                    <Button
+                                                        size="sm"
+                                                        variant="primary"
+                                                        disabled={tissSavingId === conv.id_convenio}
+                                                        onClick={() => handleSalvarTissConfig(conv)}
+                                                        className="w-full bg-sky-600 hover:bg-sky-500 text-white text-xs py-1.5 px-3 flex items-center justify-center gap-1.5"
+                                                    >
+                                                        {tissSavingId === conv.id_convenio ? (
+                                                            <><Loader2 size={13} className="animate-spin" /> Salvando...</>
+                                                        ) : (
+                                                            <><Check size={13} /> Salvar Vigência</>
+                                                        )}
+                                                    </Button>
+                                                </div>
+                                            </div>
+
+                                            {/* Histórico de vigências */}
+                                            {historico.length > 0 && (
+                                                <div className="pt-2 border-t border-slate-800/70">
+                                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 block mb-1.5">
+                                                        Histórico de Vigências ({historico.length})
+                                                    </span>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        {historico.map(h => (
+                                                            <span
+                                                                key={h.id}
+                                                                className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border ${
+                                                                    h.vigente
+                                                                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                                                        : 'bg-slate-950 text-slate-400 border-slate-800'
+                                                                }`}
+                                                            >
+                                                                TISS {h.versao_tiss}
+                                                                {h.versao_tuss ? ` · TUSS ${h.versao_tuss}` : ''}
+                                                                {h.politica_guia ? ` · ${h.politica_guia}` : ''}
+                                                                {h.opcoes?.centro_custo ? ` · CC:${h.opcoes.centro_custo}` : ''}
+                                                                {' '}({h.vigencia_inicio} → {h.vigencia_fim || 'atual'})
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </Card>
+                                    );
+                                })}
+                        </div>
+                    )}
                 </div>
             )}
 

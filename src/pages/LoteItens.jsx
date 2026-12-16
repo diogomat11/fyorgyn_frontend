@@ -1,19 +1,28 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import api from '../services/api';
+import tissApi from '../services/tiss';
+import TissChecklistPanel from '../components/TissChecklistPanel';
 import {
     Layers, ArrowLeft, RefreshCw, XCircle, CheckCircle, HelpCircle,
     Download, ToggleLeft, ToggleRight, Calendar, Send, Paperclip, Tag,
     Clock, Info, CreditCard, Link2, AlertTriangle, Search, Filter, X,
-    ChevronLeft, ChevronRight
+    ChevronLeft, ChevronRight, ShieldCheck, FileCode2
 } from 'lucide-react';
 
 export default function LoteItens() {
     const { id_lote } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
 
     const [lote, setLote] = useState(null);
     const [formConfig, setFormConfig] = useState(null);
+    const [tissConfigVigente, setTissConfigVigente] = useState(null);
+    const [tissPainelAberto, setTissPainelAberto] = useState(() => {
+        const sp = new URLSearchParams(window.location.search);
+        return sp.get('tiss') === '1';
+    });
+    const [tissAutoRunKey, setTissAutoRunKey] = useState(0);
     const [itensLote, setItensLote] = useState([]);
     const [profissionaisAmil, setProfissionaisAmil] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -84,12 +93,15 @@ export default function LoteItens() {
 
             const extras = [
                 api.get('/lotes/form-config', { params: { id_convenio: loteData.id_convenio } }).catch(() => ({ data: null })),
+                tissApi.listarConfig(loteData.id_convenio).catch(() => []),
             ];
             if (loteData.id_convenio === 9) {
                 extras.push(api.get('/agendamentos/profissionais?tipo=profissional').catch(() => ({ data: [] })));
             }
-            const [cfgRes, profRes] = await Promise.all(extras);
+            const [cfgRes, tissCfgList, profRes] = await Promise.all(extras);
             setFormConfig(cfgRes?.data || null);
+            const vig = (tissCfgList || []).find(c => c.vigente) || null;
+            setTissConfigVigente(vig);
             if (profRes) {
                 const list = Array.isArray(profRes.data) ? profRes.data : (profRes.data?.data || []);
                 setProfissionaisAmil(list);
@@ -757,9 +769,18 @@ export default function LoteItens() {
                         <ArrowLeft size={18} />
                     </button>
                     <div>
-                        <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
+                        <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2 flex-wrap">
                             <Layers size={18} className="text-indigo-400" />
                             Itens do Lote #{lote?.numero_lote || lote?.id_lote || id_lote}
+                            {tissConfigVigente && (
+                                <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                                    title={`Padrão TISS parametrizado para este convênio (vigência desde ${tissConfigVigente.vigencia_inicio})`}
+                                >
+                                    <FileCode2 size={12} /> TISS {tissConfigVigente.versao_tiss}
+                                    {tissConfigVigente.politica_guia ? ` · ${tissConfigVigente.politica_guia}` : ''}
+                                </span>
+                            )}
                             {isAmilLote && totalRiscosGlosa > 0 && (
                                 <button
                                     type="button"
@@ -798,6 +819,28 @@ export default function LoteItens() {
                     >
                         <Download size={14} /> Exportar
                     </button>
+                    {(tissConfigVigente || Number(lote?.id_convenio) === 6) && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (tissPainelAberto) {
+                                    setTissPainelAberto(false);
+                                } else {
+                                    setTissPainelAberto(true);
+                                    setTissAutoRunKey(k => k + 1);
+                                }
+                            }}
+                            disabled={!lote?.numero_lote}
+                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                                tissPainelAberto
+                                    ? 'bg-sky-500/30 text-sky-200 border-sky-400/60'
+                                    : 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 border-sky-500/30'
+                            }`}
+                            title="Abrir Checklist Pré-Lote TISS (V1–V9, pendências de anexo e geração de XML validado por XSD)"
+                        >
+                            <ShieldCheck size={14} /> Checklist TISS & XML
+                        </button>
+                    )}
                     {isAmilLote ? (
                         <>
                             <button
@@ -855,6 +898,17 @@ export default function LoteItens() {
                     </button>
                 </div>
             </div>
+
+            {(tissConfigVigente || Number(lote?.id_convenio) === 6) && (
+                <TissChecklistPanel
+                    numeroLote={lote?.numero_lote}
+                    idConvenio={lote?.id_convenio}
+                    isOpen={tissPainelAberto}
+                    onClose={() => setTissPainelAberto(false)}
+                    onFiltrarSemAnexo={() => setFiltroAnexo('sem')}
+                    autoRunKey={tissAutoRunKey}
+                />
+            )}
 
             {loading ? (
                 <div className="flex justify-center items-center flex-1 text-slate-500">Carregando itens...</div>

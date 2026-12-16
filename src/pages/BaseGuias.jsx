@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
 import Pagination from '../components/Pagination';
-import { Download, Filter, X, Calendar, Clock, Plus, Printer, Activity, CheckCircle, XCircle, ShieldCheck, ShieldAlert, ShieldOff, Check, Info, AlertTriangle, SearchCheck } from 'lucide-react';
+import { Download, Filter, X, Calendar, Clock, Plus, Printer, Activity, CheckCircle, XCircle, ShieldCheck, ShieldAlert, ShieldOff, Check, Info, AlertTriangle, SearchCheck, Eye, Layers } from 'lucide-react';
 import { formatDate, formatDateTime } from '../utils/formatters';
 import { fetchAllCarteirinhas } from '../utils/fetchAllCarteirinhas';
 import SearchableSelect from '../components/SearchableSelect';
@@ -14,9 +14,11 @@ import { Input, Select } from '../components/ui/Input';
 import NovaSolicitacaoModal from '../components/NovaSolicitacaoModal';
 import SolicitacaoObservacoesCell from '../components/SolicitacaoObservacoesCell';
 import SolicitacaoTimeline from '../components/SolicitacaoTimeline';
+import AutorizacaoDetalheModal, { OrigemBadge, StatusGuiaBadge } from '../components/AutorizacaoDetalheModal';
 
 // ── TimeoutPie: indicador visual de timeout de captura (Goiânia) ──
 const TIMEOUT_MINUTES = 59;
+
 function TimeoutPie({ timestampCaptura }) {
     if (!timestampCaptura) {
         return (
@@ -81,15 +83,76 @@ const ProcessingModal = ({ isOpen }) => {
     );
 };
 
+// Consolidação defensiva no cliente: garante 1 linha por Solicitação / Autorização
+// mesmo se houver cache transitório ou linhas irmãs na mesma página.
+function consolidateGroupedRows(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    const map = new Map();
+    const order = [];
+    for (const r of rows) {
+        const rid = String(r.id ?? '');
+        const gClean = String(r.guia ?? '').trim();
+        const sClean = String(r.senha ?? '').trim();
+        const key =
+            rid.startsWith('job-') || (!gClean && !sClean)
+                ? `single:${rid}`
+                : `conv:${r.id_convenio ?? ''}|key:${gClean || sClean}`;
+
+        const incomingItems =
+            Array.isArray(r.itens) && r.itens.length > 0
+                ? r.itens
+                : [
+                      {
+                          id: r.id,
+                          codigo_terapia: r.codigo_terapia,
+                          nome_terapia: r.nome_terapia,
+                          qtde_solicitada: Number(r.qtde_solicitada ?? 0),
+                          sessoes_autorizadas: Number(r.sessoes_autorizadas ?? 0),
+                          sessoes_realizadas: Number(r.sessoes_realizadas ?? 0),
+                          saldo: Number(r.saldo ?? 0),
+                          status_guia: r.status_guia,
+                          data_solicitacao: r.data_solicitacao,
+                          data_autorizacao: r.data_autorizacao,
+                          validade: r.validade,
+                      },
+                  ];
+
+        if (!map.has(key)) {
+            map.set(key, {
+                ...r,
+                itens: [...incomingItems],
+                qtd_itens: Number(r.qtd_itens || incomingItems.length || 1),
+            });
+            order.push(key);
+        } else {
+            const agg = map.get(key);
+            const seenIds = new Set(agg.itens.map((it) => String(it.id ?? `${it.codigo_terapia}`)));
+            for (const it of incomingItems) {
+                const itKey = String(it.id ?? `${it.codigo_terapia}`);
+                if (!seenIds.has(itKey)) {
+                    seenIds.add(itKey);
+                    agg.itens.push(it);
+                    agg.qtde_solicitada = Number(agg.qtde_solicitada ?? 0) + Number(it.qtde_solicitada ?? 0);
+                    agg.sessoes_autorizadas = Number(agg.sessoes_autorizadas ?? 0) + Number(it.sessoes_autorizadas ?? 0);
+                }
+            }
+            agg.qtd_itens = agg.itens.length;
+        }
+    }
+    return order.map((k) => map.get(k));
+}
+
 export default function BaseGuias() {
     const [guias, setGuias] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [fetchError, setFetchError] = useState('');
     const [totalItems, setTotalItems] = useState(0);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(25);
     const [carteirinhas, setCarteirinhas] = useState([]);
     const [isExporting, setIsExporting] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [detalheRegistro, setDetalheRegistro] = useState(null);
     const [copiedId, setCopiedId] = useState(null);
 
     const handleCopyCarteirinha = (guiaId, carteirinhaNum) => {
@@ -153,6 +216,8 @@ export default function BaseGuias() {
         data_autorizacao_start: '',
         data_autorizacao_end: '',
         guia: '',
+        guia_prestador: '',
+        origem: '',
         carteirinha_id: '',
         id_convenio: '',
         senha: '',
@@ -247,17 +312,24 @@ export default function BaseGuias() {
         fetchAbortRef.current = controller;
         const reqSeq = ++fetchSeqRef.current;
 
-        if (!silent) setLoading(true);
+        if (!silent) {
+            setLoading(true);
+            setFetchError('');
+        }
         try {
             const params = {
                 limit: pageSize,
                 skip: (page - 1) * pageSize,
-                aba: activeTab // manda a aba pro backend
+                aba: activeTab, // manda a aba pro backend
+                agrupar: true,  // 1 linha por Solicitação / 1 linha por Guia-Senha Autorizada
             };
 
             if (filters.status) params.status = filters.status;
             if (filters.senha) params.senha = filters.senha;
             if (filters.codigo_terapia) params.codigo_terapia = filters.codigo_terapia;
+            if (filters.guia) params.guia = filters.guia;
+            if (filters.guia_prestador) params.guia_prestador = filters.guia_prestador;
+            if (filters.origem) params.origem = filters.origem;
             if (filters.created_at_start) params.created_at_start = filters.created_at_start;
             if (filters.created_at_end) params.created_at_end = filters.created_at_end;
             if (activeTab === 'solicitacoes') {
@@ -267,7 +339,6 @@ export default function BaseGuias() {
             if (activeTab === 'autorizadas') {
                 if (filters.data_autorizacao_start) params.data_autorizacao_start = filters.data_autorizacao_start;
                 if (filters.data_autorizacao_end) params.data_autorizacao_end = filters.data_autorizacao_end;
-                if (filters.guia) params.guia = filters.guia;
             }
             if (filters.carteirinha_id && filters.carteirinha_id !== "") {
                 params.carteirinha_id = parseInt(filters.carteirinha_id);
@@ -280,11 +351,12 @@ export default function BaseGuias() {
             if (reqSeq !== fetchSeqRef.current) return;
 
             if (res.data.data) {
-                setGuias(res.data.data);
+                setGuias(consolidateGroupedRows(res.data.data));
                 setTotalItems(res.data.total);
             } else {
-                setGuias(res.data);
-                setTotalItems(res.data.length);
+                const consolidated = consolidateGroupedRows(res.data);
+                setGuias(consolidated);
+                setTotalItems(consolidated.length);
             }
             fetchStats();
         } catch (error) {
@@ -295,6 +367,7 @@ export default function BaseGuias() {
             if (reqSeq === fetchSeqRef.current) {
                 setGuias([]);
                 setTotalItems(0);
+                setFetchError(error.response?.data?.detail || error.message || 'Falha ao carregar guias/solicitações.');
             }
         } finally {
             if (!silent && reqSeq === fetchSeqRef.current) {
@@ -317,10 +390,12 @@ export default function BaseGuias() {
         let sortableItems = [...guias];
         if (sortConfig.key) {
             sortableItems.sort((a, b) => {
-                if (a[sortConfig.key] < b[sortConfig.key]) {
+                const va = a[sortConfig.key] ?? '';
+                const vb = b[sortConfig.key] ?? '';
+                if (va < vb) {
                     return sortConfig.direction === 'asc' ? -1 : 1;
                 }
-                if (a[sortConfig.key] > b[sortConfig.key]) {
+                if (va > vb) {
                     return sortConfig.direction === 'asc' ? 1 : -1;
                 }
                 return 0;
@@ -338,6 +413,8 @@ export default function BaseGuias() {
             data_autorizacao_start: '',
             data_autorizacao_end: '',
             guia: '',
+            guia_prestador: '',
+            origem: '',
             carteirinha_id: '',
             id_convenio: '',
             senha: '',
@@ -360,8 +437,10 @@ export default function BaseGuias() {
             if (activeTab === 'autorizadas') {
                 if (filters.data_autorizacao_start) params.data_autorizacao_start = filters.data_autorizacao_start;
                 if (filters.data_autorizacao_end) params.data_autorizacao_end = filters.data_autorizacao_end;
-                if (filters.guia) params.guia = filters.guia;
             }
+            if (filters.guia) params.guia = filters.guia;
+            if (filters.guia_prestador) params.guia_prestador = filters.guia_prestador;
+            if (filters.origem) params.origem = filters.origem;
             if (filters.carteirinha_id) params.carteirinha_id = filters.carteirinha_id;
             if (filters.id_convenio) params.id_convenio = filters.id_convenio;
             if (filters.status) params.status = filters.status;
@@ -417,15 +496,40 @@ export default function BaseGuias() {
                 onClose={() => setIsModalOpen(false)}
                 onSuccess={() => fetchGuias()}
             />
+            <AutorizacaoDetalheModal
+                isOpen={Boolean(detalheRegistro)}
+                onClose={() => setDetalheRegistro(null)}
+                tipo={activeTab === 'solicitacoes' ? 'solicitacao' : 'autorizacao'}
+                registro={detalheRegistro}
+            />
 
             <div className="flex flex-col gap-2 border-b border-border pb-4">
-                <div className="flex justify-between items-center w-full">
-                    <h1 className="text-2xl font-bold text-text-primary">Autorizações</h1>
-                    {activeTab === 'solicitacoes' && (
-                        <Button onClick={() => setIsModalOpen(true)} variant="primary" className="shadow-lg shadow-primary/20">
-                            <Plus size={16} className="mr-2" /> Nova Solicitação
-                        </Button>
-                    )}
+                <div className="flex justify-between items-center w-full flex-wrap gap-3">
+                    <div>
+                        <h1 className="text-2xl font-bold text-text-primary">
+                            {activeTab === 'solicitacoes' ? 'Solicitações' : 'Autorizações'}
+                        </h1>
+                        <p className="text-xs text-text-secondary mt-0.5">
+                            {activeTab === 'solicitacoes'
+                                ? 'Listagem consolidada por solicitação — clique no ícone de visualização para consultar os itens solicitados.'
+                                : 'Guias e senhas autorizadas — clique no ícone de visualização para consultar os itens da guia (procedimento, quantidades e status).'}
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        {activeTab === 'autorizadas' && (
+                            <Button
+                                onClick={() => navigate('/autorizacoes/itens')}
+                                variant="secondary"
+                            >
+                                <Layers size={16} className="mr-2" /> Autorização Itens
+                            </Button>
+                        )}
+                        {activeTab === 'solicitacoes' && (
+                            <Button onClick={() => setIsModalOpen(true)} variant="primary" className="shadow-lg shadow-primary/20">
+                                <Plus size={16} className="mr-2" /> Nova Solicitação
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 <div className="flex gap-4 mt-2">
@@ -439,7 +543,7 @@ export default function BaseGuias() {
                         onClick={() => { handleClearFilters(); navigate('/guias?aba=autorizadas'); }}
                         className={`pb-2 px-1 text-sm font-medium transition-colors border-b-2 ${activeTab === 'autorizadas' ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary hover:border-border'}`}
                     >
-                        Guias
+                        Autorizações
                     </button>
                 </div>
             </div>
@@ -570,7 +674,33 @@ export default function BaseGuias() {
                         />
                     </div>
 
-                    <div className="w-full md:w-40">
+                    <div className="w-full md:w-36">
+                        <label className="block text-xs font-semibold text-text-secondary mb-1">Nº Guia Operadora</label>
+                        <Input
+                            type="text"
+                            placeholder="Nº operadora..."
+                            value={filters.guia}
+                            onChange={e => {
+                                setFilters({ ...filters, guia: e.target.value });
+                                setPage(1);
+                            }}
+                        />
+                    </div>
+
+                    <div className="w-full md:w-36">
+                        <label className="block text-xs font-semibold text-text-secondary mb-1">Nº Guia Prestador</label>
+                        <Input
+                            type="text"
+                            placeholder="Nº prestador..."
+                            value={filters.guia_prestador}
+                            onChange={e => {
+                                setFilters({ ...filters, guia_prestador: e.target.value });
+                                setPage(1);
+                            }}
+                        />
+                    </div>
+
+                    <div className="w-full md:w-36">
                         <label className="block text-xs font-semibold text-text-secondary mb-1">Senha</label>
                         <Input
                             value={filters.senha}
@@ -580,6 +710,22 @@ export default function BaseGuias() {
                             }}
                             placeholder="Filtrar..."
                         />
+                    </div>
+
+                    <div className="w-full md:w-36">
+                        <label className="block text-xs font-semibold text-text-secondary mb-1">Origem TISS</label>
+                        <Select
+                            value={filters.origem}
+                            onChange={e => {
+                                setFilters({ ...filters, origem: e.target.value });
+                                setPage(1);
+                            }}
+                        >
+                            <option value="">Todas</option>
+                            <option value="PLATAFORMA">Plataforma</option>
+                            <option value="EXTERNA_PORTAL">Portal (Externa)</option>
+                            <option value="IMPORTACAO">Importação</option>
+                        </Select>
                     </div>
 
                     <div className="w-full md:w-40">
@@ -672,18 +818,6 @@ export default function BaseGuias() {
                                     }}
                                 />
                             </div>
-                            <div className="w-full md:w-44">
-                                <label className="block text-xs font-semibold text-text-secondary mb-1">Guia</label>
-                                <Input
-                                    type="text"
-                                    placeholder="Nº da guia..."
-                                    value={filters.guia}
-                                    onChange={e => {
-                                        setFilters({ ...filters, guia: e.target.value });
-                                        setPage(1);
-                                    }}
-                                />
-                            </div>
                         </>
                     )}
 
@@ -697,18 +831,30 @@ export default function BaseGuias() {
                     </div>
                 </div>
 
+                {fetchError && (
+                    <div className="mx-4 mt-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-rose-300 text-xs flex items-center justify-between gap-3" role="alert">
+                        <span className="flex items-center gap-2">
+                            <AlertTriangle size={15} className="shrink-0 text-rose-400" />
+                            <span>Erro ao carregar registros: {fetchError}</span>
+                        </span>
+                        <Button size="sm" variant="secondary" onClick={() => fetchGuias()}>
+                            Tentar novamente
+                        </Button>
+                    </div>
+                )}
+
                 {loading ? <div className="p-8 text-center text-text-secondary">Carregando...</div> : (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-900/50 text-text-secondary text-xs uppercase tracking-wider">
                                 <tr>
-                                    <th className="px-6 py-3 text-left w-10"></th>
+                                    <th className="px-4 py-3 text-left">Ações</th>
                                     <th onClick={() => handleSort('created_at')} className="px-6 py-3 text-left cursor-pointer hover:text-primary">
                                         Data Import {sortConfig.key === 'created_at' && (sortConfig.direction === 'asc' ? '▲' : '▼')}
                                     </th>
                                     <th className="px-6 py-3 text-left">Paciente</th>
                                     <th onClick={() => handleSort('guia')} className="px-6 py-3 text-left cursor-pointer hover:text-primary">
-                                        Status / Guia {sortConfig.key === 'guia' && (sortConfig.direction === 'asc' ? '▲' : '▼')}
+                                        {activeTab === 'solicitacoes' ? 'Solicitação / Origem' : 'Guia / Origem'} {sortConfig.key === 'guia' && (sortConfig.direction === 'asc' ? '▲' : '▼')}
                                     </th>
                                     {activeTab === 'solicitacoes' ? (
                                         <th onClick={() => handleSort('data_solicitacao')} className="px-6 py-3 text-left cursor-pointer hover:text-primary">
@@ -726,9 +872,13 @@ export default function BaseGuias() {
                                         </th>
                                     )}
                                     <th className="px-6 py-3 text-left">Status {sortConfig.key === 'status_guia' && (sortConfig.direction === 'asc' ? '▲' : '▼')}</th>
-                                    <th className="px-6 py-3 text-left">Terapia</th>
+                                    <th className="px-6 py-3 text-left">
+                                        {activeTab === 'solicitacoes' ? 'Itens da Solicitação' : 'Itens da Guia'}
+                                    </th>
                                     {activeTab === 'autorizadas' && <th className="px-6 py-3 text-left">Realizadas</th>}
-                                    <th className="px-6 py-3 text-left">Solicitado / Autorizado</th>
+                                    <th className="px-6 py-3 text-left">
+                                        {activeTab === 'solicitacoes' ? 'Qtde Solicitada' : 'Solicitado / Autorizado'}
+                                    </th>
                                     {activeTab === 'autorizadas' && (
                                         <>
                                             <th onClick={() => handleSort('saldo')} className="px-6 py-3 text-left cursor-pointer hover:text-primary">
@@ -746,22 +896,46 @@ export default function BaseGuias() {
                                     const isSuccessStatus = statusUpper.includes('AUTORIZAD') || statusUpper.includes('LIBERAD');
                                     return (
                                         <tr key={g.id} className="hover:bg-slate-800/30 transition-colors">
-                                            <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">
-                                                {activeTab === 'autorizadas' && isSuccessStatus && (
+                                            <td className="px-4 py-4 text-sm text-text-secondary whitespace-nowrap">
+                                                <div className="flex items-center gap-1.5">
                                                     <button
-                                                        onClick={() => handlePrint(g)}
-                                                        className="p-1 hover:text-primary transition-colors"
-                                                        title="Imprimir Guia"
+                                                        onClick={() => setDetalheRegistro(g)}
+                                                        className="p-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                                                        title={activeTab === 'solicitacoes' ? 'Visualizar itens da solicitação' : 'Visualizar itens da guia'}
                                                     >
-                                                        <Printer size={16} />
+                                                        <Eye size={16} />
                                                     </button>
-                                                )}
-                                                {activeTab === 'solicitacoes' && (g.id_convenio === 6 || g.id_convenio === 16) && (
-                                                    <SolicitacaoObservacoesCell
-                                                        solicitacao={g}
-                                                        onJobCreated={handleJobCreated}
-                                                    />
-                                                )}
+                                                    {activeTab === 'autorizadas' && (g.guia || g.senha) && (
+                                                        <button
+                                                            onClick={() => {
+                                                                const qs = new URLSearchParams();
+                                                                if (g.guia) qs.set('guia', g.guia);
+                                                                else if (g.senha) qs.set('senha', g.senha);
+                                                                if (g.id_convenio) qs.set('id_convenio', String(g.id_convenio));
+                                                                navigate(`/autorizacoes/itens?${qs.toString()}`);
+                                                            }}
+                                                            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-indigo-300 transition-colors"
+                                                            title="Abrir na página Autorização Itens"
+                                                        >
+                                                            <Layers size={15} />
+                                                        </button>
+                                                    )}
+                                                    {activeTab === 'autorizadas' && isSuccessStatus && (
+                                                        <button
+                                                            onClick={() => handlePrint(g)}
+                                                            className="p-1.5 rounded-lg hover:bg-slate-800 hover:text-primary transition-colors"
+                                                            title="Imprimir Guia"
+                                                        >
+                                                            <Printer size={16} />
+                                                        </button>
+                                                    )}
+                                                    {activeTab === 'solicitacoes' && (g.id_convenio === 6 || g.id_convenio === 16) && (
+                                                        <SolicitacaoObservacoesCell
+                                                            solicitacao={g}
+                                                            onJobCreated={handleJobCreated}
+                                                        />
+                                                    )}
+                                                </div>
                                             </td>
                                             <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">{formatDateTime(g.created_at)}</td>
                                             <td className="px-6 py-4 text-sm text-text-primary whitespace-nowrap">
@@ -823,7 +997,34 @@ export default function BaseGuias() {
                                                     ) : (
                                                         <span className="text-slate-600 font-mono" title="Captura não aplicável para este convênio">—</span>
                                                     )}
-                                                    <span className="font-mono bg-slate-900/30 rounded px-2 py-1 inline-block">{g.guia}</span>
+                                                    {/* Identificadores distintos da guia (plano E7): nº operadora,
+                                                        nº do prestador (visível quando distinto) e guia principal/senha. */}
+                                                    <div className="relative group/marker flex flex-col">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span className="font-mono bg-slate-900/30 rounded px-2 py-1 inline-block cursor-help">
+                                                                {g.guia || '—'}
+                                                            </span>
+                                                            <OrigemBadge origem={g.origem} />
+                                                        </div>
+                                                        {g.guia_prestador && String(g.guia_prestador) !== String(g.guia) && (
+                                                            <span className="text-[10px] font-mono text-slate-500 pl-1 mt-0.5">
+                                                                Prest: {g.guia_prestador}
+                                                            </span>
+                                                        )}
+                                                        {g.guia_principal && (
+                                                            <span className="text-[10px] font-mono text-indigo-400/80 pl-1">
+                                                                Princ: {g.guia_principal}
+                                                            </span>
+                                                        )}
+                                                        <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 hidden group-hover/marker:block bg-slate-950 text-slate-200 text-[10px] font-mono px-2.5 py-1.5 rounded shadow-xl border border-slate-700 whitespace-nowrap z-30 text-left">
+                                                            <div><span className="text-slate-500">Nº Operadora:</span> {g.guia || '—'}</div>
+                                                            <div><span className="text-slate-500">Nº Prestador:</span> {g.guia_prestador || '—'}</div>
+                                                            <div><span className="text-slate-500">Senha:</span> {g.senha || '—'}</div>
+                                                            {g.guia_principal && (
+                                                                <div><span className="text-slate-500">Guia Principal:</span> {g.guia_principal}</div>
+                                                            )}
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             </td>
                                             {activeTab === 'solicitacoes' ? (
@@ -838,21 +1039,69 @@ export default function BaseGuias() {
                                                 <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">{formatDate(g.validade)}</td>
                                             )}
                                             <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">
-                                                <span className={`px-2 py-1 rounded text-xs font-medium uppercase ${isSuccessStatus ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700 text-slate-300'}`}>
-                                                    {g.status_guia}
-                                                </span>
+                                                <StatusGuiaBadge
+                                                    status={g.status_guia}
+                                                    autorizacaoStatus={g.autorizacao_status}
+                                                    qtdeSolicitada={g.qtde_solicitada}
+                                                    sessoesAutorizadas={g.sessoes_autorizadas}
+                                                />
                                             </td>
                                             <td className="px-6 py-4 text-sm whitespace-nowrap">
-                                                <div className="text-text-primary font-medium">{g.codigo_terapia}</div>
-                                                <div className="text-xs text-text-secondary max-w-xs truncate" title={g.nome_terapia}>{g.nome_terapia}</div>
+                                                {(() => {
+                                                    const qtdItens = Number(g.qtd_itens || (Array.isArray(g.itens) ? g.itens.length : 1) || 1);
+                                                    const isMulti = qtdItens > 1;
+                                                    return (
+                                                        <button
+                                                            onClick={() => setDetalheRegistro(g)}
+                                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors ${
+                                                                isMulti
+                                                                    ? 'bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-500/40 text-indigo-300 hover:text-indigo-200'
+                                                                    : 'bg-slate-800/80 hover:bg-primary/15 border-slate-700 hover:border-primary/40 text-slate-200 hover:text-primary'
+                                                            }`}
+                                                            title={activeTab === 'solicitacoes' ? 'Clique para visualizar os itens da solicitação' : 'Clique para visualizar os itens da guia'}
+                                                        >
+                                                            <Eye size={13} className={isMulti ? 'text-indigo-300 shrink-0' : 'text-primary shrink-0'} />
+                                                            <span>{qtdItens} {qtdItens === 1 ? 'item' : 'itens'}</span>
+                                                        </button>
+                                                    );
+                                                })()}
                                             </td>
                                             {activeTab === 'autorizadas' && (
                                                 <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap font-mono">{g.sessoes_realizadas ?? 0}</td>
                                             )}
-                                            <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap flex gap-2 items-center">
-                                                <span className="text-slate-400">{g.qtde_solicitada}</span>
-                                                <span className="text-slate-600">/</span>
-                                                <span className="text-emerald-400 font-bold">{g.sessoes_autorizadas}</span>
+                                            <td className="px-6 py-4 text-sm text-text-secondary whitespace-nowrap">
+                                                {(() => {
+                                                    const qtSol = Number(g.qtde_solicitada ?? 0);
+                                                    const qtAut = Number(g.sessoes_autorizadas ?? 0);
+                                                    if (activeTab === 'solicitacoes') {
+                                                        return (
+                                                            <span className="text-slate-200 font-bold font-mono" title="Total de sessões solicitadas na solicitação">
+                                                                {qtSol}
+                                                            </span>
+                                                        );
+                                                    }
+                                                    const isParcialItem = qtSol > 0 && qtAut > 0 && qtAut < qtSol;
+                                                    return (
+                                                        <div className="flex gap-2 items-center">
+                                                            <span className="text-slate-400 font-mono" title="Total solicitado na guia">{qtSol}</span>
+                                                            <span className="text-slate-600">/</span>
+                                                            <span
+                                                                className={`font-bold font-mono ${isParcialItem ? 'text-amber-300' : qtAut > 0 ? 'text-emerald-400' : 'text-slate-400'}`}
+                                                                title="Total autorizado na guia"
+                                                            >
+                                                                {qtAut}
+                                                            </span>
+                                                            {isParcialItem && (
+                                                                <span
+                                                                    className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold uppercase"
+                                                                    title={`Autorização parcial: ${qtAut} de ${qtSol} sessões concedidas`}
+                                                                >
+                                                                    Parcial
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                             </td>
                                             {activeTab === 'autorizadas' && (
                                                 <>
@@ -905,8 +1154,14 @@ export default function BaseGuias() {
                                         </tr>
                                     );
                                 })}
-                                {sortedGuias.length === 0 && (
-                                    <tr><td colSpan="12" className="px-6 py-10 text-center text-text-secondary">Nenhuma guia encontrada.</td></tr>
+                                {!fetchError && sortedGuias.length === 0 && (
+                                    <tr>
+                                        <td colSpan={activeTab === 'autorizadas' ? 12 : 8} className="px-6 py-10 text-center text-text-secondary">
+                                            {activeTab === 'solicitacoes'
+                                                ? 'Nenhuma solicitação encontrada para os filtros selecionados.'
+                                                : 'Nenhuma guia autorizada encontrada para os filtros selecionados.'}
+                                        </td>
+                                    </tr>
                                 )}
                             </tbody>
                         </table>

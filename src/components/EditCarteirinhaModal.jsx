@@ -13,6 +13,8 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
         id_paciente: '',
         codigo_beneficiario: '',
         cid: '',
+        cns: '',
+        validade_carteirinha: '',
         status: 'ativo'
     });
     const [loading, setLoading] = useState(false);
@@ -49,6 +51,8 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
                 id_paciente: carteirinha.id_paciente || '',
                 codigo_beneficiario: carteirinha.codigo_beneficiario || '',
                 cid: carteirinha.cid || '',
+                cns: carteirinha.cns || '',
+                validade_carteirinha: carteirinha.validade_carteirinha ? String(carteirinha.validade_carteirinha).slice(0, 10) : '',
                 status: carteirinha.status || 'ativo'
             });
         }
@@ -68,6 +72,11 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
             return;
         }
 
+        if (formData.cns && formData.cns.replace(/\D/g, '').length !== 15) {
+            alert('O CNS (Cartão Nacional de Saúde) deve conter exatamente 15 dígitos numéricos (ou ficar em branco).');
+            return;
+        }
+
         setLoading(true);
         try {
             const payload = {
@@ -76,6 +85,8 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
                 id_paciente: formData.id_paciente || null,
                 codigo_beneficiario: formData.codigo_beneficiario ? formData.codigo_beneficiario : null,
                 cid: formData.cid || null,
+                cns: formData.cns ? formData.cns.replace(/\D/g, '') : null,
+                validade_carteirinha: formData.validade_carteirinha || null,
                 status: formData.status
             };
             await api.put(`/carteirinhas/${carteirinha.id}`, payload);
@@ -157,6 +168,33 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
                             placeholder="Ex: F84.0"
                             maxLength={10}
                         />
+                    </div>
+
+                    {/* Campos TISS do Beneficiário (0127 / captura gradual E7) */}
+                    <div className="grid grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-sm font-medium text-text-secondary mb-1">
+                                CNS <span className="text-xs text-text-secondary/60">(TISS, 15 díg.)</span>
+                            </label>
+                            <Input
+                                type="text"
+                                inputMode="numeric"
+                                value={formData.cns}
+                                onChange={e => setFormData({ ...formData, cns: e.target.value.replace(/\D/g, '').slice(0, 15) })}
+                                placeholder="Opcional (15 dígitos)"
+                                maxLength={15}
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium text-text-secondary mb-1">
+                                Validade Carteirinha
+                            </label>
+                            <Input
+                                type="date"
+                                value={formData.validade_carteirinha}
+                                onChange={e => setFormData({ ...formData, validade_carteirinha: e.target.value })}
+                            />
+                        </div>
                     </div>
 
                     <div>

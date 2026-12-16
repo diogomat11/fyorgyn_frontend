@@ -27,6 +27,8 @@ import AgendaFixa from './pages/AgendaFixa';
 import GestaoUnidades from './pages/GestaoUnidades';
 import DocsAutorizacao from './pages/DocsAutorizacao';
 import RecursoGlosa from './pages/RecursoGlosa';
+import AutorizacaoItens from './pages/AutorizacaoItens';
+import Execucoes from './pages/Execucoes';
 
 function PrivateRoute({ children }) {
   const token = localStorage.getItem('token');
@@ -55,6 +57,12 @@ export default function App() {
         <Route path="/guias" element={
           <PrivateRoute>
             <BaseGuias />
+          </PrivateRoute>
+        } />
+
+        <Route path="/autorizacoes/itens" element={
+          <PrivateRoute>
+            <AutorizacaoItens />
           </PrivateRoute>
         } />
 
@@ -182,6 +190,13 @@ export default function App() {
         } />
 
         {/* Faturamento - Sub-rotas */}
+        <Route path="/faturamento/execucoes" element={
+          <PrivateRoute>
+            <Execucoes />
+          </PrivateRoute>
+        } />
+        <Route path="/execucoes" element={<Navigate to="/faturamento/execucoes" replace />} />
+
         <Route path="/faturamento/lotes" element={
           <PrivateRoute>
             <GestaoLotes />

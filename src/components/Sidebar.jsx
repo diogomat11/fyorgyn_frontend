@@ -13,10 +13,10 @@ export default function Sidebar() {
     // Exclusive Accordion state: only ONE section open at a time
     const [openSection, setOpenSection] = useState(() => {
         const path = location.pathname;
-        if (['/carteirinhas', '/corpo-clinico'].includes(path)) return 'cadastros';
-        if (['/guias', '/pei', '/terapias', '/agenda-fixa'].includes(path)) return 'autorizacoes';
+        if (['/carteirinhas', '/corpo-clinico', '/unidades'].includes(path)) return 'cadastros';
+        if (['/guias', '/autorizacoes/itens', '/pei', '/terapias', '/agenda-fixa'].includes(path)) return 'autorizacoes';
         if (['/docs/relatorios-medicos', '/docs/avaliacao-inicial', '/docs/relatorios-pts'].includes(path)) return 'docs_autorizacao';
-        if (['/agendamentos', '/pipeline', '/faturamento/lotes', '/faturamento/agendamentos', '/faturamento/conciliacao', '/faturamento/protocolo', '/faturamento/recurso-glosa'].includes(path)) return 'faturamento';
+        if (['/agendamentos', '/faturamento/execucoes', '/execucoes', '/pipeline', '/faturamento/lotes', '/faturamento/agendamentos', '/faturamento/conciliacao', '/faturamento/protocolo', '/faturamento/recurso-glosa'].includes(path) || path.startsWith('/faturamento/lotes/')) return 'faturamento';
         if (['/gestao-integradores', '/gestao-convenios', '/prioridades', '/clientes'].includes(path)) return 'administracao';
         return 'autorizacoes'; // Default
     });
@@ -26,14 +26,21 @@ export default function Sidebar() {
     };
 
     const getLinkClass = (path, exact = false) => {
-        const isMatch = exact ? location.pathname === path && !location.search : (location.pathname === path || (path.includes('?') && location.pathname + location.search === path));
-        if (path === '/guias?aba=autorizadas' && location.pathname === '/guias' && !location.search.includes('aba=')) {
-            return 'px-4 py-2 text-sm font-medium rounded-lg transition-all bg-primary/10 text-primary border-r-2 border-primary';
+        const activeCls = 'px-4 py-2 text-sm font-medium rounded-lg transition-all bg-primary/10 text-primary border-r-2 border-primary';
+        const inactiveCls = 'px-4 py-2 text-sm font-medium rounded-lg transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-800/50';
+
+        if (path.startsWith('/guias?aba=')) {
+            if (location.pathname !== '/guias') return inactiveCls;
+            const targetAba = new URLSearchParams(path.split('?')[1] || '').get('aba');
+            const currentAba = new URLSearchParams(location.search).get('aba') || 'autorizadas';
+            return targetAba === currentAba ? activeCls : inactiveCls;
         }
 
-        return isMatch 
-            ? 'px-4 py-2 text-sm font-medium rounded-lg transition-all bg-primary/10 text-primary border-r-2 border-primary' 
-            : 'px-4 py-2 text-sm font-medium rounded-lg transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-800/50';
+        const isMatch = exact
+            ? location.pathname === path && !location.search
+            : location.pathname === path || (path.includes('?') && location.pathname + location.search === path);
+
+        return isMatch ? activeCls : inactiveCls;
     };
 
     const getTopLinkClass = (path) => {
@@ -105,8 +112,9 @@ export default function Sidebar() {
                     </button>
                     {openSection === 'autorizacoes' && (
                         <div className="flex flex-col ml-6 pl-3 border-l border-slate-700 space-y-1 mt-1">
-                            <Link to="/guias?aba=autorizadas" className={getLinkClass('/guias?aba=autorizadas')}>Guias</Link>
                             <Link to="/guias?aba=solicitacoes" className={getLinkClass('/guias?aba=solicitacoes')}>Solicitações</Link>
+                            <Link to="/guias?aba=autorizadas" className={getLinkClass('/guias?aba=autorizadas')}>Autorizações</Link>
+                            <Link to="/autorizacoes/itens" className={getLinkClass('/autorizacoes/itens')}>Autorização Itens</Link>
                             <Link to="/pei" className={getLinkClass('/pei')}>Gestão PEI</Link>
                             <Link to="/terapias" className={getLinkClass('/terapias')}>Gestão Terapias</Link>
                             <Link to="/agenda-fixa" className={getLinkClass('/agenda-fixa')}>Agenda Fixa</Link>
@@ -148,6 +156,7 @@ export default function Sidebar() {
                     {openSection === 'faturamento' && (
                         <div className="flex flex-col ml-6 pl-3 border-l border-slate-700 space-y-1 mt-1">
                             <Link to="/agendamentos" className={getLinkClass('/agendamentos')}>Agendamentos</Link>
+                            <Link to="/faturamento/execucoes" className={getLinkClass('/faturamento/execucoes')}>Execuções</Link>
                             <Link to="/pipeline" className={getLinkClass('/pipeline')}>Workflow Faturamento</Link>
                             <Link to="/faturamento/lotes" className={getLinkClass('/faturamento/lotes')}>Lotes - Convênios</Link>
                             <Link to="/faturamento/agendamentos" className={getLinkClass('/faturamento/agendamentos')}>Lotes Agendamentos</Link>

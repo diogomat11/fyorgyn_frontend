@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
-import { Layers, Plus, X, Search, RefreshCw, XCircle, CheckCircle, HelpCircle, Download, ToggleLeft, ToggleRight, Calendar, Send, Paperclip, FileUp, Clock, AlertCircle, AlertTriangle, Activity } from 'lucide-react';
+import tissApi from '../services/tiss';
+import { Layers, Plus, X, Search, RefreshCw, XCircle, CheckCircle, HelpCircle, Download, ToggleLeft, ToggleRight, Calendar, Send, Paperclip, FileUp, Clock, AlertCircle, AlertTriangle, Activity, ShieldCheck, FileCode2, Loader2 } from 'lucide-react';
 
 export default function GestaoLotes() {
     const navigate = useNavigate();
@@ -17,6 +18,7 @@ export default function GestaoLotes() {
     // Strategy de lote do convênio: {tipo_formulario: 'periodo'|'numero',
     // lote_periodo_tipo, auto_periodo:{data_ini,data_fim}|null}
     const [formConfig, setFormConfig] = useState(null);
+    const [tissConfigConv, setTissConfigConv] = useState(null);
     
     const [showItensModal, setShowItensModal] = useState(false);
     const [selectedLote, setSelectedLote] = useState(null);
@@ -48,6 +50,17 @@ export default function GestaoLotes() {
 
     // Protocolo (capa) do lote no novo portal ConferenciaFaturamento (IPASGO)
     const [protocoloEdit, setProtocoloEdit] = useState({});
+
+    // Checklist pré-lote TISS (plano E7): painel no modal de itens — convênios
+    // com XML parametrizado (IPASGO hoje). resultado = resposta de
+    // GET /tiss/lote/{n}/validar; xmlResultado = POST /tiss/lote/{n}/xml.
+    const [tissAberto, setTissAberto] = useState(false);
+    const [tissCarregando, setTissCarregando] = useState(false);
+    const [tissResultado, setTissResultado] = useState(null);
+    const [tissErro, setTissErro] = useState(null);
+    const [xmlResultado, setXmlResultado] = useState(null);
+    const [xmlCarregando, setXmlCarregando] = useState(false);
+    const isTissLote = Number(selectedLote?.id_convenio || selectedConvenio) === 6;
     const [savingProtocolo, setSavingProtocolo] = useState(null);
 
     // Anexos por guia (OP19 — ConferenciaFaturamento IPASGO)
@@ -75,9 +88,13 @@ export default function GestaoLotes() {
         if (selectedConvenio) {
             loadLotes();
             loadFormConfig();
+            tissApi.listarConfig(selectedConvenio)
+                .then(list => setTissConfigConv((list || []).find(c => c.vigente) || null))
+                .catch(() => setTissConfigConv(null));
         } else {
             setLotes([]);
             setFormConfig(null);
+            setTissConfigConv(null);
         }
     }, [selectedConvenio]);
 
@@ -199,6 +216,11 @@ export default function GestaoLotes() {
         setFiltroStatusConf('');
         setFiltroAnexo('');
         setFiltroConciliacao('');
+        // Painel TISS (E7): estado por modal — cada lote recomeça limpo
+        setTissAberto(false);
+        setTissResultado(null);
+        setTissErro(null);
+        setXmlResultado(null);
         try {
             const reqs = [api.get(`/lotes/${lote.id_lote}/faturamentos?limit=10000`)];
             if (selectedConvenio === '9' && profissionaisAmil.length === 0) {
@@ -661,6 +683,62 @@ export default function GestaoLotes() {
         setShowItensModal(false);
     };
 
+    // ── Checklist TISS pré-lote (plano E7; serviço E6.4, read-only) ──
+    const abrirChecklistTiss = async () => {
+        if (!selectedLote?.numero_lote) {
+            alert('Lote ainda sem número oficial — o checklist TISS usa o nº do lote no portal.');
+            return;
+        }
+        if (tissAberto && tissResultado) { setTissAberto(false); return; }
+        setTissAberto(true);
+        setTissCarregando(true);
+        setTissErro(null);
+        setTissResultado(null);
+        setXmlResultado(null);
+        try {
+            const res = await tissApi.validarLote(selectedLote.numero_lote, Number(selectedLote.id_convenio || selectedConvenio));
+            setTissResultado(res);
+        } catch (e) {
+            setTissErro(e.response?.data?.detail || e.message || 'Erro ao validar o lote (checklist TISS).');
+        } finally {
+            setTissCarregando(false);
+        }
+    };
+
+    // ── Geração de XML TISS (plano E7; serviço E6.5, adapter por versão) ──
+    const gerarXmlTiss = async (forcar = false) => {
+        if (!selectedLote?.numero_lote) {
+            alert('Lote ainda sem número oficial — o XML TISS usa o nº do lote no portal.');
+            return;
+        }
+        setXmlCarregando(true);
+        setXmlResultado(null);
+        try {
+            const res = await tissApi.gerarXmlLote(
+                selectedLote.numero_lote,
+                Number(selectedLote.id_convenio || selectedConvenio),
+                null, forcar
+            );
+            if (res?.arquivos?.length) {
+                setXmlResultado(res);
+                if (!tissAberto) setTissAberto(true);
+            } else if (res && res.apto === false) {
+                // Checklist reprova e não gerou: oferecer geração de diagnóstico
+                setTissResultado(res);
+                if (!tissAberto) setTissAberto(true);
+                const reprovadas = (res.validacoes || []).filter(v => !v.ok).map(v => `${v.codigo}: ${v.detalhe}`).join('\n');
+                if (window.confirm(`O checklist TISS reprova este lote:\n${reprovadas}\n\nGerar XML mesmo assim (diagnóstico, sem envio)?`)) {
+                    return gerarXmlTiss(true);
+                }
+            }
+        } catch (e) {
+            setTissErro(e.response?.data?.detail || e.message || 'Erro ao gerar o XML TISS.');
+            if (!tissAberto) setTissAberto(true);
+        } finally {
+            setXmlCarregando(false);
+        }
+    };
+
     const handleConferirTodos = async () => {
         // Inaptos (sem data de realização) e Fora do Prazo (guia expirada no
         // portal — "Nenhuma ação é permitida") ficam de fora da conferência
@@ -756,6 +834,15 @@ export default function GestaoLotes() {
                 </div>
                 
                 <div className="flex items-center gap-4">
+                    {tissConfigConv && (
+                        <span
+                            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                            title={`Versão TISS vigente para este convênio desde ${tissConfigConv.vigencia_inicio}`}
+                        >
+                            <FileCode2 size={13} /> TISS {tissConfigConv.versao_tiss}
+                            {tissConfigConv.politica_guia ? ` · ${tissConfigConv.politica_guia}` : ''}
+                        </span>
+                    )}
                     <select
                         value={selectedConvenio}
                         onChange={(e) => setSelectedConvenio(e.target.value)}
@@ -897,6 +984,18 @@ export default function GestaoLotes() {
                                                 <Paperclip size={14} /> Anexos
                                             </button>
                                         )}
+                                        {(tissConfigConv || Number(selectedConvenio) === 6) && (
+                                            <button
+                                                onClick={() => navigate(`/faturamento/lotes/${lote.id_lote}/itens?tiss=1`)}
+                                                disabled={!lote.numero_lote || ['Cancelado', 'Cancelando'].includes(lote.status)}
+                                                className="px-3 py-1.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/25 rounded text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1"
+                                                title={lote.numero_lote
+                                                    ? 'Abrir Checklist Pré-Lote TISS (V1–V9) e Gerador de XML TISS'
+                                                    : 'Aguarde o número oficial do lote no portal para validar o TISS'}
+                                            >
+                                                <ShieldCheck size={14} /> TISS / XML
+                                            </button>
+                                        )}
                                         <button
                                             onClick={() => navigate(`/faturamento/lotes/${lote.id_lote}/itens`)}
                                             className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded text-xs transition-colors flex items-center gap-1"
@@ -1021,7 +1120,7 @@ export default function GestaoLotes() {
                                     {autoEnvio ? <ToggleRight size={18} /> : <ToggleLeft size={18} />}
                                     Envio Automático
                                 </button>
-                                <button 
+                                <button
                                     onClick={handleExportExcel}
                                     disabled={filteredItens.length === 0}
                                     className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 rounded border border-emerald-500/30 text-xs transition-colors disabled:opacity-50"
@@ -1029,6 +1128,28 @@ export default function GestaoLotes() {
                                 >
                                     <Download size={14} /> Exportar
                                 </button>
+                                {isTissLote && (
+                                    <>
+                                        <button
+                                            onClick={abrirChecklistTiss}
+                                            disabled={tissCarregando || !selectedLote?.numero_lote}
+                                            className="flex items-center gap-2 px-3 py-1.5 bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 rounded border border-sky-500/30 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                            title="Checklist TISS pré-lote (V1–V9): versão, registro ANS, CNES, cronologia, senha, beneficiário, TUSS — leitura apenas"
+                                        >
+                                            {tissCarregando ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                                            {tissCarregando ? 'Validando...' : 'Checklist TISS'}
+                                        </button>
+                                        <button
+                                            onClick={() => gerarXmlTiss(false)}
+                                            disabled={xmlCarregando || !selectedLote?.numero_lote}
+                                            className="flex items-center gap-2 px-3 py-1.5 bg-violet-500/20 text-violet-400 hover:bg-violet-500/30 rounded border border-violet-500/30 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                            title="Gerar XML TISS do lote (adapter pela versão vigente do convênio; valida XSD)"
+                                        >
+                                            {xmlCarregando ? <Loader2 size={14} className="animate-spin" /> : <FileCode2 size={14} />}
+                                            {xmlCarregando ? 'Gerando...' : 'Gerar XML'}
+                                        </button>
+                                    </>
+                                )}
                                 {isAmilLote && (
                                     <button
                                         onClick={() => handleEnviarAmil(filteredItens.map(i => i.id))}
@@ -1081,6 +1202,79 @@ export default function GestaoLotes() {
                                 </button>
                             </div>
                         </div>
+                        {/* ── Painel TISS (E7): checklist V1–V9 + resultado do XML ── */}
+                        {tissAberto && isTissLote && (
+                            <div className="bg-slate-950/70 border-b border-slate-800 p-4 shrink-0 max-h-64 overflow-y-auto">
+                                <div className="flex items-center justify-between mb-2">
+                                    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                                        <ShieldCheck size={13} className="text-sky-400" /> Checklist TISS — lote nº {selectedLote.numero_lote}
+                                    </span>
+                                    <button onClick={() => setTissAberto(false)} className="text-slate-500 hover:text-slate-300 p-0.5" title="Fechar painel">
+                                        <X size={14} />
+                                    </button>
+                                </div>
+                                {tissCarregando && (
+                                    <div className="text-xs text-slate-400 flex items-center gap-2 py-2">
+                                        <Loader2 size={13} className="animate-spin" /> Executando validações V1–V9...
+                                    </div>
+                                )}
+                                {tissErro && (
+                                    <div className="text-xs text-red-400 flex items-center gap-2 py-1" role="alert">
+                                        <AlertCircle size={13} /> {tissErro}
+                                    </div>
+                                )}
+                                {tissResultado && !tissCarregando && (
+                                    <>
+                                        <div className={`text-xs font-medium mb-2 flex items-center gap-1.5 ${tissResultado.apto ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                            {tissResultado.apto ? <CheckCircle size={14} /> : <AlertTriangle size={14} />}
+                                            {tissResultado.apto
+                                                ? `Lote apto a gerar XML TISS (${tissResultado.resumo})`
+                                                : `Pendências antes de gerar/enviar o XML (${tissResultado.resumo})`}
+                                        </div>
+                                        <ul className="space-y-1">
+                                            {(tissResultado.validacoes || []).map(v => (
+                                                <li key={v.codigo} className="flex items-start gap-2 text-xs">
+                                                    <span className={v.ok ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'}>
+                                                        {v.ok ? <CheckCircle size={13} /> : <AlertTriangle size={13} />}
+                                                    </span>
+                                                    <span className="font-mono text-slate-500 shrink-0" title={`Validação ${v.codigo}`}>{v.codigo}</span>
+                                                    <span className={v.ok ? 'text-slate-400' : 'text-slate-200'}>
+                                                        {v.detalhe}
+                                                        {v.quantidade != null && !v.ok && <span className="text-amber-300 font-semibold"> — corrigir antes do envio</span>}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        {tissResultado.config_tiss && (
+                                            <p className="text-[10px] text-slate-500 mt-2">
+                                                Versão vigente: TISS {tissResultado.config_tiss.versao_tiss}
+                                                {tissResultado.config_tiss.versao_tuss ? ` · TUSS ${tissResultado.config_tiss.versao_tuss}` : ''}
+                                                {tissResultado.config_tiss.politica_guia ? ` · política ${tissResultado.config_tiss.politica_guia}` : ''}
+                                            </p>
+                                        )}
+                                    </>
+                                )}
+                                {xmlResultado && (
+                                    <div className="mt-3 pt-3 border-t border-slate-800">
+                                        <p className="text-xs font-medium text-violet-300 flex items-center gap-1.5 mb-1.5">
+                                            <FileCode2 size={13} /> XML gerado — TISS {xmlResultado.versao_tiss} · {xmlResultado.total_guias} guias · {xmlResultado.total_itens} itens · R$ {(xmlResultado.valor_total ?? 0).toLocaleString('pt-BR')} · registro ANS {xmlResultado.registro_ans}
+                                        </p>
+                                        <ul className="space-y-1">
+                                            {(xmlResultado.arquivos || []).map(a => (
+                                                <li key={a.arquivo} className="text-xs text-slate-300 flex items-center gap-2 font-mono">
+                                                    <span className={a.xsd_ok ? 'text-emerald-400' : 'text-red-400'} title={a.xsd_ok ? 'Válido contra o XSD oficial' : (a.xsd_erros || []).join(' | ')}>
+                                                        {a.xsd_ok ? <CheckCircle size={12} /> : <XCircle size={12} />}
+                                                    </span>
+                                                    {a.arquivo}
+                                                    <span className="text-slate-500">· {a.guias} guias · R$ {(a.valor ?? 0).toLocaleString('pt-BR')}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        <p className="text-[10px] text-slate-500 mt-1.5">Arquivos gravados em <span className="font-mono">backend/exports/</span> (prontos para conferência; o envio ao portal continua pelo fluxo atual).</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         <div className="p-0 overflow-auto flex-1 flex flex-col">
                             {loadingItens ? (
                                 <div className="flex justify-center items-center h-full text-slate-500">Carregando itens...</div>

@@ -26,7 +26,11 @@ const recursoGlosaApi = {
     /** Catálogo de justificativas ativas do tenant. */
     listJustificativas: () => api.get('/recurso-glosa/justificativas'),
 
-    createJustificativa: (descricao) => api.post('/recurso-glosa/justificativas', { descricao }),
+    createJustificativa: (descricao, codigoTabela38 = null) =>
+        api.post('/recurso-glosa/justificativas', {
+            descricao,
+            ...(codigoTabela38 ? { codigo_tabela38: codigoTabela38 } : {}),
+        }),
 
     updateJustificativa: (id, payload) => api.put(`/recurso-glosa/justificativas/${id}`, payload),
 

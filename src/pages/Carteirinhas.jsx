@@ -189,6 +189,8 @@ export default function Carteirinhas() {
         paciente: '',
         id_paciente: '',
         codigo_beneficiario: '',
+        cns: '',
+        validade_carteirinha: '',
         status: 'ativo',
         id_convenio: ''
     });
@@ -317,6 +319,11 @@ export default function Carteirinhas() {
             return;
         }
 
+        if (newCarteirinha.cns && newCarteirinha.cns.replace(/\D/g, '').length !== 15) {
+            alert("O CNS (Cartão Nacional de Saúde) deve conter 15 dígitos numéricos (ou ficar em branco).");
+            return;
+        }
+
         try {
             setLoading(true);
             await api.post('/carteirinhas/', {
@@ -324,12 +331,14 @@ export default function Carteirinhas() {
                 paciente: newCarteirinha.paciente,
                 id_paciente: newCarteirinha.id_paciente || null,
                 codigo_beneficiario: newCarteirinha.codigo_beneficiario ? newCarteirinha.codigo_beneficiario : null,
+                cns: newCarteirinha.cns ? newCarteirinha.cns.replace(/\D/g, '') : null,
+                validade_carteirinha: newCarteirinha.validade_carteirinha || null,
                 status: newCarteirinha.status,
                 id_convenio: newCarteirinha.id_convenio || (filters.id_convenio ? parseInt(filters.id_convenio) : undefined)
             });
             alert("Carteirinha criada com sucesso!");
             setShowCreateForm(false);
-            setNewCarteirinha({ carteirinha: '', paciente: '', id_paciente: '', codigo_beneficiario: '', status: 'ativo', id_convenio: '' });
+            setNewCarteirinha({ carteirinha: '', paciente: '', id_paciente: '', codigo_beneficiario: '', cns: '', validade_carteirinha: '', status: 'ativo', id_convenio: '' });
             setPage(1);
             fetchCarteirinhas();
         } catch (e) {
@@ -343,6 +352,8 @@ export default function Carteirinhas() {
             paciente: item.paciente || '',
             id_paciente: item.id_paciente || '',
             codigo_beneficiario: '',
+            cns: '',
+            validade_carteirinha: '',
             status: 'ativo',
             id_convenio: item.id_convenio ? item.id_convenio.toString() : ''
         });
@@ -448,6 +459,25 @@ export default function Carteirinhas() {
                                     </div>
                                 )}
                                 <div>
+                                    <label className="block text-xs font-semibold text-text-secondary mb-1">CNS (TISS — 15 dígitos)</label>
+                                    <Input
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={15}
+                                        value={newCarteirinha.cns}
+                                        onChange={(e) => setNewCarteirinha({ ...newCarteirinha, cns: e.target.value.replace(/\D/g, '').slice(0, 15) })}
+                                        placeholder="Opcional"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-semibold text-text-secondary mb-1">Validade da Carteirinha</label>
+                                    <Input
+                                        type="date"
+                                        value={newCarteirinha.validade_carteirinha}
+                                        onChange={(e) => setNewCarteirinha({ ...newCarteirinha, validade_carteirinha: e.target.value })}
+                                    />
+                                </div>
+                                <div>
                                     <label className="block text-xs font-semibold text-text-secondary mb-1">Status</label>
                                     <Select value={newCarteirinha.status} onChange={(e) => setNewCarteirinha({ ...newCarteirinha, status: e.target.value })}>
                                         <option value="ativo">Ativo</option>
@@ -552,7 +582,16 @@ export default function Carteirinhas() {
                                         {c.is_virtual ? (
                                             <Badge variant="warning">Pendente</Badge>
                                         ) : (
-                                            c.carteirinha
+                                            <div>
+                                                <div>{c.carteirinha}</div>
+                                                {(c.cns || c.validade_carteirinha) && (
+                                                    <div className="text-[10px] text-slate-500 mt-0.5">
+                                                        {c.cns ? `CNS: ${c.cns}` : ''}
+                                                        {c.cns && c.validade_carteirinha ? ' · ' : ''}
+                                                        {c.validade_carteirinha ? `Val: ${String(c.validade_carteirinha).slice(0, 10).split('-').reverse().join('/')}` : ''}
+                                                    </div>
+                                                )}
+                                            </div>
                                         )}
                                     </td>
                                     <td className="px-6 py-4 text-sm text-text-primary font-medium whitespace-nowrap">

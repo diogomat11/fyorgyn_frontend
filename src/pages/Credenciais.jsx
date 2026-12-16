@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
-import { Key, Plus, X, Edit2, Trash2, Loader2, ShieldAlert, Eye, EyeOff, ExternalLink } from 'lucide-react';
+import tissApi from '../services/tiss';
+import { Key, Plus, X, Edit2, Trash2, Loader2, ShieldAlert, Eye, EyeOff, ExternalLink, CheckCircle, AlertTriangle } from 'lucide-react';
 
 export default function Credenciais() {
     const [credentials, setCredentials] = useState([]);
     const [users, setUsers] = useState([]);
     const [convenios, setConvenios] = useState([]);
+    const [cboOpcoes, setCboOpcoes] = useState([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
@@ -23,7 +25,13 @@ export default function Credenciais() {
         cod_prestador: '',
         login_fat: '',
         senha_fat: '',
-        url_portal_fat: ''
+        url_portal_fat: '',
+        cnes: '',
+        nome_profissional_exec: '',
+        conselho_exec: '',
+        numero_conselho_exec: '',
+        uf_exec: '',
+        cbo_exec: '',
     });
 
     const [showSenhaAuth, setShowSenhaAuth] = useState(false);
@@ -40,13 +48,15 @@ export default function Credenciais() {
             const currentUid = parseInt(localStorage.getItem('user_id') || '0');
             const currentUsername = localStorage.getItem('username') || 'Sua Clínica';
 
-            const [credRes, convRes] = await Promise.all([
+            const [credRes, convRes, cboRes] = await Promise.all([
                 api.get('/convenios/credentials'),
-                api.get('/convenios/').catch(() => api.get('/convenios/all')).catch(() => ({ data: [] }))
+                api.get('/convenios/').catch(() => api.get('/convenios/all')).catch(() => ({ data: [] })),
+                tissApi.listarCbo().catch(() => []),
             ]);
 
             setCredentials(credRes.data || []);
             setConvenios(convRes.data || []);
+            setCboOpcoes(cboRes || []);
 
             // Try to load admin users, fallback to current user for Gestors
             try {
@@ -78,7 +88,13 @@ export default function Credenciais() {
             cod_prestador: '',
             login_fat: '',
             senha_fat: '',
-            url_portal_fat: ''
+            url_portal_fat: '',
+            cnes: '',
+            nome_profissional_exec: '',
+            conselho_exec: '',
+            numero_conselho_exec: '',
+            uf_exec: '',
+            cbo_exec: '',
         });
         setShowSenhaAuth(false);
         setShowSenhaFat(false);
@@ -96,7 +112,13 @@ export default function Credenciais() {
             cod_prestador: cred.cod_prestador || '',
             login_fat: cred.login_fat || '',
             senha_fat: '',
-            url_portal_fat: cred.url_portal_fat || ''
+            url_portal_fat: cred.url_portal_fat || '',
+            cnes: cred.cnes || '',
+            nome_profissional_exec: cred.nome_profissional_exec || '',
+            conselho_exec: cred.conselho_exec || '',
+            numero_conselho_exec: cred.numero_conselho_exec || '',
+            uf_exec: cred.uf_exec || '',
+            cbo_exec: cred.cbo_exec || '',
         });
         setShowSenhaAuth(false);
         setShowSenhaFat(false);
@@ -128,7 +150,13 @@ export default function Credenciais() {
                     cod_prestador: form.cod_prestador,
                     login_fat: form.login_fat,
                     senha_fat: form.senha_fat || undefined,
-                    url_portal_fat: form.url_portal_fat
+                    url_portal_fat: form.url_portal_fat,
+                    cnes: form.cnes,
+                    nome_profissional_exec: form.nome_profissional_exec,
+                    conselho_exec: form.conselho_exec,
+                    numero_conselho_exec: form.numero_conselho_exec,
+                    uf_exec: form.uf_exec,
+                    cbo_exec: form.cbo_exec,
                 });
             }
             setShowModal(false);
@@ -205,6 +233,7 @@ export default function Credenciais() {
                                 <th className="px-4 py-3">Usuário</th>
                                 <th className="px-4 py-3">Convênio</th>
                                 <th className="px-4 py-3">Cód. Prestador</th>
+                                <th className="px-4 py-3">CNES / Executante TISS</th>
                                 <th className="px-4 py-3">Login (Autorização)</th>
                                 <th className="px-4 py-3">Senha (Aut)</th>
                                 <th className="px-4 py-3">Login (Faturamento)</th>
@@ -222,6 +251,24 @@ export default function Credenciais() {
                                         </span>
                                     </td>
                                     <td className="px-4 py-3 font-mono text-xs text-slate-400">{cred.cod_prestador || '-'}</td>
+                                    <td className="px-4 py-3 text-xs">
+                                        {cred.cnes ? (
+                                            <span
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
+                                                title={`CNES: ${cred.cnes}${cred.cbo_exec ? ` · CBO: ${cred.cbo_exec}` : ''}${cred.conselho_exec ? ` · ${cred.conselho_exec} ${cred.numero_conselho_exec || ''}/${cred.uf_exec || ''}` : ''}`}
+                                            >
+                                                <CheckCircle size={11} /> {cred.cnes}
+                                                {cred.cbo_exec && <span className="text-slate-400">· CBO {cred.cbo_exec}</span>}
+                                            </span>
+                                        ) : (
+                                            <span
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25 text-[10px]"
+                                                title="CNES não informado — exigido pelo Checklist Pré-Lote TISS (V3) na geração de XML"
+                                            >
+                                                <AlertTriangle size={11} /> Pendente CNES
+                                            </span>
+                                        )}
+                                    </td>
                                     <td className="px-4 py-3 font-mono text-xs text-slate-300">{cred.login || '-'}</td>
                                     <td className="px-4 py-3">
                                         <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
@@ -400,6 +447,99 @@ export default function Credenciais() {
                                         placeholder="https://..."
                                         className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:ring-indigo-500 focus:border-indigo-500"
                                     />
+                                </div>
+                            </div>
+
+                            {/* Seção Dados TISS do Prestador Executante (XML / Checklist V3) */}
+                            <div className="bg-slate-800/40 p-4 rounded-lg border border-sky-500/20 space-y-4">
+                                <div>
+                                    <h4 className="text-xs font-bold text-sky-400 uppercase tracking-wider">
+                                        Identificação TISS do Prestador Executante (XML / Checklist V3)
+                                    </h4>
+                                    <p className="text-[11px] text-slate-400 mt-0.5">
+                                        Campos utilizados na validação pré-lote e emissão do XML TISS para a operadora.
+                                    </p>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">CNES (7 dígitos)</label>
+                                        <input
+                                            type="text"
+                                            inputMode="numeric"
+                                            maxLength={7}
+                                            placeholder="Ex: 2518412"
+                                            value={form.cnes}
+                                            onChange={e => setForm({ ...form, cnes: e.target.value.replace(/\D/g, '').slice(0, 7) })}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-slate-200 focus:ring-sky-500 focus:border-sky-500"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">CBO Executante</label>
+                                        <input
+                                            type="text"
+                                            list="tiss-cbo-list"
+                                            maxLength={6}
+                                            placeholder="Ex: 251510"
+                                            value={form.cbo_exec}
+                                            onChange={e => setForm({ ...form, cbo_exec: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-slate-200 focus:ring-sky-500 focus:border-sky-500"
+                                        />
+                                        <datalist id="tiss-cbo-list">
+                                            {cboOpcoes.map(c => (
+                                                <option key={c.codigo} value={c.codigo}>{c.codigo} — {c.descricao}</option>
+                                            ))}
+                                        </datalist>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">Nome Responsável Executante</label>
+                                        <input
+                                            type="text"
+                                            placeholder="Nome no XML TISS (opcional)"
+                                            value={form.nome_profissional_exec}
+                                            onChange={e => setForm({ ...form, nome_profissional_exec: e.target.value })}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:ring-sky-500 focus:border-sky-500"
+                                        />
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">Conselho Profissional</label>
+                                        <select
+                                            value={form.conselho_exec}
+                                            onChange={e => setForm({ ...form, conselho_exec: e.target.value })}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:ring-sky-500 focus:border-sky-500"
+                                        >
+                                            <option value="">— Opcional —</option>
+                                            <option value="CRM">CRM</option>
+                                            <option value="CRP">CRP</option>
+                                            <option value="CREFONO">CREFONO (CRFa)</option>
+                                            <option value="CREFITO">CREFITO</option>
+                                            <option value="CRN">CRN</option>
+                                            <option value="COREN">COREN</option>
+                                            <option value="CREF">CREF</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">Nº no Conselho</label>
+                                        <input
+                                            type="text"
+                                            placeholder="Ex: 12345"
+                                            value={form.numero_conselho_exec}
+                                            onChange={e => setForm({ ...form, numero_conselho_exec: e.target.value })}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono text-slate-200 focus:ring-sky-500 focus:border-sky-500"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">UF do Conselho</label>
+                                        <input
+                                            type="text"
+                                            maxLength={2}
+                                            placeholder="GO"
+                                            value={form.uf_exec}
+                                            onChange={e => setForm({ ...form, uf_exec: e.target.value.toUpperCase().slice(0, 2) })}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono uppercase text-slate-200 focus:ring-sky-500 focus:border-sky-500"
+                                        />
+                                    </div>
                                 </div>
                             </div>
 

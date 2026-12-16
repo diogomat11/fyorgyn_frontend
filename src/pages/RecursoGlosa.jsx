@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Eye, Send, Save, Plus, X, Search, AlertCircle, FileWarning, Paperclip, CheckCircle, Clock, XCircle, FolderOpen, ArrowRight, Upload, Lock, Unlock } from 'lucide-react';
 import api from '../services/api';
 import recursoGlosaApi from '../services/recursoGlosa';
+import tissApi from '../services/tiss';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import SearchableSelect from '../components/SearchableSelect';
@@ -263,8 +264,10 @@ export default function RecursoGlosa() {
     // Submodal de justificativa
     const [showJustModal, setShowJustModal] = useState(false);
     const [justificativas, setJustificativas] = useState([]);
+    const [tabela38Opcoes, setTabela38Opcoes] = useState([]);
     const [justSelecionada, setJustSelecionada] = useState('');
     const [novaJustText, setNovaJustText] = useState('');
+    const [novaJustTabela38, setNovaJustTabela38] = useState('');
     const [showNovaJust, setShowNovaJust] = useState(false);
     const [savingJust, setSavingJust] = useState(false);
     const [enviando, setEnviando] = useState(false);
@@ -344,10 +347,15 @@ export default function RecursoGlosa() {
         setShowJustModal(true);
         setShowNovaJust(false);
         setNovaJustText('');
+        setNovaJustTabela38('');
         setJustSelecionada('');
         try {
-            const resp = await recursoGlosaApi.listJustificativas();
+            const [resp, tab38] = await Promise.all([
+                recursoGlosaApi.listJustificativas(),
+                tissApi.listarTabela38().catch(() => []),
+            ]);
             setJustificativas(resp.data || []);
+            setTabela38Opcoes(tab38 || []);
         } catch (e) {
             alert(e.response?.data?.detail || 'Erro ao carregar justificativas.');
         }
@@ -360,15 +368,30 @@ export default function RecursoGlosa() {
         }
         setSavingJust(true);
         try {
-            const resp = await recursoGlosaApi.createJustificativa(novaJustText.trim());
+            const resp = await recursoGlosaApi.createJustificativa(
+                novaJustText.trim(),
+                novaJustTabela38 || null,
+            );
             setJustificativas(prev => [...prev, resp.data]);
             setJustSelecionada(resp.data.id);
             setNovaJustText('');
+            setNovaJustTabela38('');
             setShowNovaJust(false);
         } catch (e) {
             alert(e.response?.data?.detail || 'Erro ao salvar justificativa.');
         } finally {
             setSavingJust(false);
+        }
+    };
+
+    const handleVincularTabela38Existente = async (justId, novoCodigo) => {
+        try {
+            const resp = await recursoGlosaApi.updateJustificativa(justId, {
+                codigo_tabela38: novoCodigo || '',
+            });
+            setJustificativas(prev => prev.map(j => j.id === justId ? resp.data : j));
+        } catch (e) {
+            alert(e.response?.data?.detail || 'Erro ao atualizar código Tabela 38.');
         }
     };
 
@@ -761,9 +784,19 @@ export default function RecursoGlosa() {
                                             </td>
                                             <td className="py-2 px-2 max-w-[260px]">
                                                 {item.justificativa_texto ? (
-                                                    <span className="text-[10px] text-slate-400 block truncate" title={item.justificativa_texto}>
-                                                        ✔ {item.justificativa_texto}
-                                                    </span>
+                                                    <div className="space-y-0.5">
+                                                        {item.codigo_tabela38 && (
+                                                            <span
+                                                                className="inline-block px-1.5 py-0.5 rounded text-[9px] font-mono bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                                                                title={`Código de motivo de glosa ANS Tabela 38: ${item.codigo_tabela38}`}
+                                                            >
+                                                                Tab.38 #{item.codigo_tabela38}
+                                                            </span>
+                                                        )}
+                                                        <span className="text-[10px] text-slate-400 block truncate" title={item.justificativa_texto}>
+                                                            ✔ {item.justificativa_texto}
+                                                        </span>
+                                                    </div>
                                                 ) : (
                                                     <span className="text-[10px] text-slate-600">—</span>
                                                 )}
@@ -821,7 +854,10 @@ export default function RecursoGlosa() {
                             <div>
                                 <label className="block text-[10px] uppercase text-slate-500 font-semibold mb-1">Justificativa cadastrada</label>
                                 <SearchableSelect
-                                    options={justificativas.map(j => ({ id: j.id, descricao: j.descricao }))}
+                                    options={justificativas.map(j => ({
+                                        id: j.id,
+                                        descricao: j.codigo_tabela38 ? `[Tab.38 ${j.codigo_tabela38}] ${j.descricao}` : j.descricao,
+                                    }))}
                                     value={justSelecionada}
                                     onChange={setJustSelecionada}
                                     labelKey="descricao"
@@ -833,8 +869,25 @@ export default function RecursoGlosa() {
                             </div>
 
                             {justificativaSelecionadaObj && (
-                                <div className="bg-slate-800/40 border border-slate-800 rounded-lg p-3">
-                                    <div className="text-[10px] uppercase text-slate-500 font-semibold mb-1">Pré-visualização</div>
+                                <div className="bg-slate-800/40 border border-slate-800 rounded-lg p-3 space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="text-[10px] uppercase text-slate-500 font-semibold">Pré-visualização</div>
+                                        <div className="flex items-center gap-1.5">
+                                            <label className="text-[10px] text-slate-400">Motivo ANS Tabela 38:</label>
+                                            <select
+                                                value={justificativaSelecionadaObj.codigo_tabela38 || ''}
+                                                onChange={e => handleVincularTabela38Existente(justificativaSelecionadaObj.id, e.target.value)}
+                                                className="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-500 max-w-xs"
+                                            >
+                                                <option value="">— Sem código Tabela 38 —</option>
+                                                {tabela38Opcoes.map(t => (
+                                                    <option key={t.codigo} value={t.codigo}>
+                                                        {t.codigo} — {t.descricao}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
                                     <p className="text-xs text-slate-300 whitespace-pre-wrap">{justificativaSelecionadaObj.descricao}</p>
                                 </div>
                             )}
@@ -842,6 +895,23 @@ export default function RecursoGlosa() {
                             {showNovaJust && (
                                 <div className="bg-slate-800/40 border border-slate-700 rounded-lg p-4 space-y-3">
                                     <div className="text-[10px] uppercase text-slate-500 font-semibold">Nova justificativa</div>
+                                    <div>
+                                        <label className="block text-[11px] text-slate-400 mb-1">
+                                            Código do Motivo de Glosa — Tabela 38 ANS (opcional)
+                                        </label>
+                                        <select
+                                            value={novaJustTabela38}
+                                            onChange={e => setNovaJustTabela38(e.target.value)}
+                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-primary"
+                                        >
+                                            <option value="">— Opcional (selecionar código Tabela 38 ANS) —</option>
+                                            {tabela38Opcoes.map(t => (
+                                                <option key={t.codigo} value={t.codigo}>
+                                                    {t.codigo} — {t.descricao}{t.acao_preventiva ? ` (${t.acao_preventiva})` : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
                                     <textarea
                                         rows={6}
                                         value={novaJustText}
