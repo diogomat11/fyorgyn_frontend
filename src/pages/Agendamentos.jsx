@@ -4,6 +4,7 @@ import api from '../services/api';
 import Pagination from '../components/Pagination';
 import { Search, Calendar, FileText, CheckCircle, XCircle, Clock, AlertCircle, ChevronDown, Filter, Trash2, Network, X, Play, Download, Upload, Edit3, Shield, RefreshCw, Printer, Check, Info, AlertTriangle } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
+import { abrirPdfGuiaIpasgo } from '../utils/guiaPdf';
 
 // Design System components matching the app's aesthetic
 import Button from '../components/ui/Button';
@@ -149,14 +150,14 @@ export default function Agendamentos() {
         }
     };
 
-    const handleImprimirIpasgo = async (id) => {
-        try {
-            const res = await api.post('/agendamentos/imprimir-ipasgo', { agendamento_id: id });
-            alert(res.data.message || "Job OP12 de impressão IPASGO enfileirado!");
-            loadData();
-        } catch (err) {
-            alert("Erro ao solicitar impressão IPASGO: " + (err.response?.data?.detail || err.message));
+    // Abre o PDF oficial da guia IPASGO (baixado do portal pela OP12 e
+    // armazenado na hub) para o usuário imprimir na própria impressora.
+    const handleImprimirIpasgo = async (agenda) => {
+        if (!agenda.numero_guia) {
+            alert("Agendamento sem número de guia — não é possível abrir o PDF.");
+            return;
         }
+        await abrirPdfGuiaIpasgo(agenda.numero_guia);
     };
 
     const exportToXLSX = () => {
@@ -218,12 +219,14 @@ export default function Agendamentos() {
     const [selectedIds, setSelectedIds] = useState([]);
     const [capturaModal, setCapturaModal] = useState({ isOpen: false, resolve: null });
 
-    // Modal de Sincronização ABA_clmf
+    // Modal de Sincronização (multi-integrador de agendamento)
     const [syncModal, setSyncModal] = useState({
         isOpen: false,
         data_inicio: '',
         data_fim: '',
-        id_paciente: ''
+        id_paciente: '',
+        id_integrador: null,
+        integradores: []
     });
 
     const confirmCaptura = () => new Promise((resolve) => {
@@ -242,7 +245,7 @@ export default function Agendamentos() {
                 data_inicio: syncModal.data_inicio || null,
                 data_fim: syncModal.data_fim || null,
                 id_paciente: syncModal.id_paciente || "0",
-                id_convenio: 101
+                id_integrador: syncModal.id_integrador
             });
             alert(res.data.message || "Job de sincronização enfileirado com sucesso!");
             setSyncModal(prev => ({ ...prev, isOpen: false }));
@@ -460,12 +463,30 @@ export default function Agendamentos() {
                         Exportar XLSX
                     </Button>
                     <button
-                        onClick={() => setSyncModal({
-                            isOpen: true,
-                            data_inicio: filters.data_inicio || new Date().toISOString().split('T')[0],
-                            data_fim: filters.data_fim || new Date().toISOString().split('T')[0],
-                            id_paciente: ''
-                        })}
+                        onClick={async () => {
+                            setSyncModal({
+                                isOpen: true,
+                                data_inicio: filters.data_inicio || new Date().toISOString().split('T')[0],
+                                data_fim: filters.data_fim || new Date().toISOString().split('T')[0],
+                                id_paciente: '',
+                                id_integrador: null,
+                                integradores: []
+                            });
+                            try {
+                                const res = await api.get('/integradores/meus');
+                                const lista = (res.data?.integradores || res.data || []).map(i => ({
+                                    id_integrador: i.id_integrador ?? i.id,
+                                    nome: i.nome || i.sigla || `Integrador ${i.id_integrador ?? i.id}`
+                                }));
+                                setSyncModal(prev => ({
+                                    ...prev,
+                                    integradores: lista,
+                                    id_integrador: lista.length === 1 ? lista[0].id_integrador : null
+                                }));
+                            } catch (e) {
+                                console.error('Erro ao carregar integradores:', e);
+                            }
+                        }}
                         disabled={loading}
                         className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-medium transition-colors disabled:opacity-50"
                     >
@@ -727,8 +748,8 @@ export default function Agendamentos() {
                                             )}
                                             {(agenda.id_convenio == 6 || agenda.id_convenio == 31) && (
                                                 <button
-                                                    title="Imprimir Guia IPASGO (OP12)"
-                                                    onClick={() => handleImprimirIpasgo(agenda.id_agendamento)}
+                                                    title="Imprimir Guia IPASGO (PDF)"
+                                                    onClick={() => handleImprimirIpasgo(agenda)}
                                                     className="p-1 rounded hover:bg-cyan-500/10 text-cyan-400 hover:text-cyan-300 transition-colors"
                                                 >
                                                     <Printer size={14} />
@@ -828,18 +849,36 @@ export default function Agendamentos() {
                         </div>
 
                         <p className="text-xs text-slate-400 mb-4">
-                            Busque e sincronize atendimentos diretamente do portal ABA_clmf para o período selecionado.
+                            {syncModal.id_integrador
+                                ? `Busque e sincronize atendimentos diretamente do portal ${syncModal.integradores.find(i => i.id_integrador === syncModal.id_integrador)?.nome || 'do integrador'} para o período selecionado.`
+                                : 'Selecione o integrador de agendamento para buscar os atendimentos no portal.'}
                         </p>
 
                         <div className="space-y-4">
                             <div>
-                                <label className="block text-xs font-medium text-slate-300 mb-1">ID do Paciente (Opcional)</label>
-                                <Input
-                                    placeholder="Deixe 0 para buscar todos os pacientes"
-                                    value={syncModal.id_paciente}
-                                    onChange={(e) => setSyncModal(prev => ({ ...prev, id_paciente: e.target.value }))}
-                                />
+                                <label className="block text-xs font-medium text-slate-300 mb-1">Integrador de Agendamento</label>
+                                <select
+                                    value={syncModal.id_integrador || ''}
+                                    onChange={(e) => setSyncModal(prev => ({ ...prev, id_integrador: Number(e.target.value) || null }))}
+                                    className="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-emerald-500 outline-none"
+                                >
+                                    <option value="">Selecione...</option>
+                                    {syncModal.integradores.map(i => (
+                                        <option key={i.id_integrador} value={i.id_integrador}>{i.nome}</option>
+                                    ))}
+                                </select>
                             </div>
+
+                            {syncModal.id_integrador === 101 && (
+                                <div>
+                                    <label className="block text-xs font-medium text-slate-300 mb-1">ID do Paciente (Opcional)</label>
+                                    <Input
+                                        placeholder="Deixe 0 para buscar todos os pacientes"
+                                        value={syncModal.id_paciente}
+                                        onChange={(e) => setSyncModal(prev => ({ ...prev, id_paciente: e.target.value }))}
+                                    />
+                                </div>
+                            )}
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
@@ -871,7 +910,7 @@ export default function Agendamentos() {
                             </Button>
                             <Button
                                 variant="primary"
-                                disabled={loading}
+                                disabled={loading || !syncModal.id_integrador}
                                 onClick={handleTriggerSync}
                                 className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2"
                             >
