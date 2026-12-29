@@ -76,13 +76,18 @@ export default function PipelineAgendamentos() {
         carregarMeusIntegradores().then(setMeusIntegradores).catch(() => {});
     }, []);
 
-    // ── Gating de OPs por capabilities (plano integradores agendamento, D5) ──
+    // ── Gating de OPs por capabilities (plano integradores agendamento, D5; E-50) ──
     // Toolbar: exibe a OP se ALGUM integrador vinculado a suporta.
-    // Linha: valida o convênio do agendamento contra o integrador canônico dele.
+    // Linha: valida o INTEGRADOR do agendamento (id_integrador, espaço W); fallback
+    // para o convênio canônico quando a linha é legada (id_integrador nulo).
     const [meusIntegradores, setMeusIntegradores] = useState(lerMeusIntegradoresCache);
     const opDisponivel = (op) => meusIntegradores.some(i => (i.operacoes || []).includes(op));
-    const opDisponivelPara = (idConvenio, op) =>
-        meusIntegradores.some(i => i.id_convenio === idConvenio && (i.operacoes || []).includes(op));
+    const opDisponivelPara = (agenda, op) =>
+        meusIntegradores.some(i =>
+            (agenda.id_integrador != null
+                ? i.id_integrador === agenda.id_integrador
+                : i.id_convenio === agenda.id_convenio)
+            && (i.operacoes || []).includes(op));
 
     useEffect(() => {
         const params = new URLSearchParams();
@@ -766,7 +771,7 @@ export default function PipelineAgendamentos() {
                                                     <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />
                                                 ) : (
                                                     <>
-                                                        {activeTab === 'faltas' && opDisponivelPara(agenda.id_convenio, 'remover_falta') && (
+                                                        {activeTab === 'faltas' && opDisponivelPara(agenda, 'remover_falta') && (
                                                             <div className="relative group">
                                                                 <button
                                                                     onClick={() => handleRemoverFalta([agenda.id_agendamento])}
@@ -810,7 +815,7 @@ export default function PipelineAgendamentos() {
 
                                                         {activeTab === 'a_confirmar' && (
                                                             <>
-                                                                {opDisponivelPara(agenda.id_convenio, 'confirmar_agendamento') && (
+                                                                {opDisponivelPara(agenda, 'confirmar_agendamento') && (
                                                                 <div className="relative group">
                                                                     <button
                                                                         onClick={() => handleConfirmarPortal([agenda.id_agendamento], false)}
@@ -823,7 +828,7 @@ export default function PipelineAgendamentos() {
                                                                 </div>
                                                                 </div>
                                                                 )}
-                                                                {opDisponivelPara(agenda.id_convenio, 'registrar_falta') && (
+                                                                {opDisponivelPara(agenda, 'registrar_falta') && (
                                                                 <div className="relative group">
                                                                     <button
                                                                         onClick={() => handleOpenFaltaModal(agenda)}
@@ -852,7 +857,7 @@ export default function PipelineAgendamentos() {
                                                                         Executar / Validar
                                                                     </div>
                                                                 </div>
-                                                                {opDisponivelPara(agenda.id_convenio, 'registrar_falta') && (
+                                                                {opDisponivelPara(agenda, 'registrar_falta') && (
                                                                 <div className="relative group">
                                                                     <button
                                                                         onClick={() => handleOpenFaltaModal(agenda)}
@@ -865,7 +870,7 @@ export default function PipelineAgendamentos() {
                                                                     </div>
                                                                 </div>
                                                                 )}
-                                                                {opDisponivelPara(agenda.id_convenio, 'confirmar_agendamento') && (
+                                                                {opDisponivelPara(agenda, 'confirmar_agendamento') && (
                                                                 <div className="relative group">
                                                                     <button
                                                                         onClick={() => handleConfirmarPortal([agenda.id_agendamento], true)}
