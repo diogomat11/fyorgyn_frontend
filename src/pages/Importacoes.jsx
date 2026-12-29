@@ -1200,18 +1200,12 @@ export default function Importacoes() {
             <Select
               value={importRotina}
               onChange={e => setImportRotina(e.target.value)}
-              disabled={currentOperacoes.length === 0 && selectedConvenio !== '1'}
+              disabled={currentOperacoes.length === 0}
             >
-              {currentOperacoes.length === 0 && selectedConvenio !== '1' && <option value="">Sem Rotinas</option>}
+              {currentOperacoes.length === 0 && <option value="">Sem Rotinas</option>}
               {currentOperacoes.map(op => (
                 <option key={op.id} value={op.valor}>{op.descricao}</option>
               ))}
-              {selectedConvenio === '1' && (
-                <>
-                  <option value="0_fature">🔐 Login — Faturi (MFA)</option>
-                  <option value="0">Login — Autorize</option>
-                </>
-              )}
             </Select>
           </div>
           {(importRotina === '2' || importRotina === 'captura' || importRotina === 'op2_captura') && (
