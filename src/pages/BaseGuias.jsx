@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
 import Pagination from '../components/Pagination';
-import { Download, Filter, X, Calendar, Clock, Plus, Printer, Activity, CheckCircle, XCircle, ShieldCheck, ShieldAlert, ShieldOff, Check, Info, AlertTriangle, SearchCheck, Eye, Layers } from 'lucide-react';
+import { Download, Filter, X, Calendar, Clock, Plus, Printer, Activity, CheckCircle, XCircle, ShieldCheck, ShieldAlert, ShieldOff, Check, Info, AlertTriangle, SearchCheck, Eye, Layers, Ban } from 'lucide-react';
 import { formatDate, formatDateTime } from '../utils/formatters';
 import { fetchAllCarteirinhas } from '../utils/fetchAllCarteirinhas';
+import { abrirPdfGuiaIpasgo } from '../utils/guiaPdf';
 import SearchableSelect from '../components/SearchableSelect';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -304,6 +305,7 @@ export default function BaseGuias() {
         }, 10000);
     };
 
+
     const fetchGuias = async (silent = false) => {
         if (fetchAbortRef.current) {
             fetchAbortRef.current.abort();
@@ -404,6 +406,64 @@ export default function BaseGuias() {
         return sortableItems;
     }, [guias, sortConfig]);
 
+    // ── Cancelar solicitações no portal IPASGO (OP24) ──────────────────────────
+    const [selecionadas, setSelecionadas] = useState([]);
+    const [cancelandoLote, setCancelandoLote] = useState(false);
+
+    // Cancelável = solicitação do IPASGO que o portal ainda não marcou Cancelada
+    const solicitacaoCancelavel = (g) => activeTab === 'solicitacoes'
+        && g.id_convenio === 6
+        && !(g.status_guia || g.status_solicitacao || '').toLowerCase().includes('cancelad');
+
+    const solicitacoesCancelaveisVisiveis = React.useMemo(
+        () => sortedGuias.filter(solicitacaoCancelavel),
+        [sortedGuias, activeTab]
+    );
+
+    const toggleSelecao = (id) => {
+        setSelecionadas(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+    };
+
+    const toggleSelecionarTodas = () => {
+        const alvos = solicitacoesCancelaveisVisiveis.map(g => g.id);
+        const todas = alvos.length > 0 && alvos.every(id => selecionadas.includes(id));
+        setSelecionadas(todas ? [] : alvos);
+    };
+
+    const solicitarCancelamento = async (ids, aba = 'solicitacoes') => {
+        if (cancelandoLote) return;
+        setCancelandoLote(true);
+        try {
+            const url = aba === 'autorizadas' ? '/guias/autorizadas/cancelar' : '/guias/solicitacoes/cancelar';
+            const res = await api.post(url, { ids });
+            const r = res.data || {};
+            const partes = [`${r.criados ?? 0} cancelamento(s) na fila`];
+            if (r.ja_canceladas) partes.push(`${r.ja_canceladas} já cancelada(s) no portal`);
+            if (r.ja_na_fila) partes.push(`${r.ja_na_fila} já estava(m) na fila`);
+            if (r.sem_execucao) partes.push(`${r.sem_execucao} sem execução (regra da aba Autorizadas)`);
+            if ((r.ignoradas || []).length) partes.push(`${r.ignoradas.length} ignorada(s)`);
+            window.alert(`Enviado para cancelamento no portal IPASGO:\n${partes.join(' · ')}.\n\nO status vira 'Cancelado' quando o portal confirmar (acompanhe em Importações).`);
+            setSelecionadas([]);
+            handleJobCreated();
+        } catch (e) {
+            window.alert('Erro ao solicitar cancelamento: ' + (e.response?.data?.detail || e.message));
+        } finally {
+            setCancelandoLote(false);
+        }
+    };
+
+    const handleCancelarSelecionadas = () => {
+        const alvo = sortedGuias.filter(g => selecionadas.includes(g.id) && solicitacaoCancelavel(g));
+        if (!alvo.length) return;
+        const guiasTxt = alvo.map(g => g.guia).filter(Boolean).slice(0, 10).join(', ');
+        const confirmar = window.confirm(
+            `Cancelar ${alvo.length} solicitação(ões) NO PORTAL IPASGO?\n\n` +
+            `Guias: ${guiasTxt}${alvo.length > 10 ? ' …' : ''}\n\n` +
+            `Será criado 1 job OP24 por guia (com confirmação do portal). Esta ação não pode ser desfeita.`
+        );
+        if (confirmar) solicitarCancelamento(alvo.map(g => g.id));
+    };
+
     const handleClearFilters = () => {
         setFilters({
             created_at_start: '',
@@ -466,6 +526,15 @@ export default function BaseGuias() {
     };
 
     const handlePrint = async (guia) => {
+        // IPASGO: abre o PDF oficial da guia (baixado do portal pela OP12 e
+        // armazenado na hub) em nova aba, para o usuário imprimir na própria
+        // impressora — não cria job. Guia sem senha não tem PDF armazenado
+        // (regra da importação): o aviso orienta em vez de mandar importar de novo.
+        if (guia.id_convenio === 6) {
+            await abrirPdfGuiaIpasgo(guia.guia, { temSenha: Boolean(guia.senha) });
+            return;
+        }
+
         if (!window.confirm(`Deseja solicitar a impressão da guia ${guia.guia}?`)) return;
 
         try {
@@ -473,7 +542,7 @@ export default function BaseGuias() {
                 type: 'single',
                 carteirinha_ids: guia.carteirinha_id ? [guia.carteirinha_id] : null,
                 id_convenio: guia.id_convenio,
-                rotina: guia.id_convenio === 6 ? '12' : '5',
+                rotina: '5',
                 params: JSON.stringify({
                     numero_guia: guia.guia,
                     guia: guia.guia,
@@ -843,11 +912,39 @@ export default function BaseGuias() {
                     </div>
                 )}
 
+                {activeTab === 'solicitacoes' && selecionadas.length > 0 && (
+                    <div className="mx-4 mt-3 p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs flex items-center justify-between gap-3" role="alert">
+                        <span className="text-rose-200 font-medium">
+                            {selecionadas.length} solicitação(ões) selecionada(s) para cancelar no portal IPASGO
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <Button size="sm" variant="ghost" onClick={() => setSelecionadas([])}>Limpar</Button>
+                            <Button size="sm" variant="danger" onClick={handleCancelarSelecionadas} isLoading={cancelandoLote}>
+                                <Ban size={14} className="mr-1.5" /> Cancelar selecionadas
+                            </Button>
+                        </div>
+                    </div>
+                )}
+
                 {loading ? <div className="p-8 text-center text-text-secondary">Carregando...</div> : (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-900/50 text-text-secondary text-xs uppercase tracking-wider">
                                 <tr>
+                                    {activeTab === 'solicitacoes' && (
+                                        <th className="px-2 py-3 w-8 text-center">
+                                            {solicitacoesCancelaveisVisiveis.length > 0 && (
+                                                <input
+                                                    type="checkbox"
+                                                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                                                    title="Selecionar todas as solicitações canceláveis visíveis"
+                                                    checked={solicitacoesCancelaveisVisiveis.length > 0
+                                                        && solicitacoesCancelaveisVisiveis.every(g => selecionadas.includes(g.id))}
+                                                    onChange={toggleSelecionarTodas}
+                                                />
+                                            )}
+                                        </th>
+                                    )}
                                     <th className="px-4 py-3 text-left">Ações</th>
                                     <th onClick={() => handleSort('created_at')} className="px-6 py-3 text-left cursor-pointer hover:text-primary">
                                         Data Import {sortConfig.key === 'created_at' && (sortConfig.direction === 'asc' ? '▲' : '▼')}
@@ -896,6 +993,18 @@ export default function BaseGuias() {
                                     const isSuccessStatus = statusUpper.includes('AUTORIZAD') || statusUpper.includes('LIBERAD');
                                     return (
                                         <tr key={g.id} className="hover:bg-slate-800/30 transition-colors">
+                                            {activeTab === 'solicitacoes' && (
+                                                <td className="px-2 py-4 text-center">
+                                                    {solicitacaoCancelavel(g) && (
+                                                        <input
+                                                            type="checkbox"
+                                                            className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                                                            checked={selecionadas.includes(g.id)}
+                                                            onChange={() => toggleSelecao(g.id)}
+                                                        />
+                                                    )}
+                                                </td>
+                                            )}
                                             <td className="px-4 py-4 text-sm text-text-secondary whitespace-nowrap">
                                                 <div className="flex items-center gap-1.5">
                                                     <button
@@ -934,6 +1043,39 @@ export default function BaseGuias() {
                                                             solicitacao={g}
                                                             onJobCreated={handleJobCreated}
                                                         />
+                                                    )}
+                                                    {activeTab === 'solicitacoes' && solicitacaoCancelavel(g) && (
+                                                        <button
+                                                            onClick={() => {
+                                                                if (window.confirm(`Cancelar a solicitação da guia ${g.guia} NO PORTAL IPASGO?\n\nSerá criado 1 job OP24 com confirmação do portal. Esta ação não pode ser desfeita.`)) {
+                                                                    solicitarCancelamento([g.id], 'solicitacoes');
+                                                                }
+                                                            }}
+                                                            className="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-400/70 hover:text-rose-300 transition-colors"
+                                                            title="Cancelar solicitação no portal IPASGO (OP24)"
+                                                        >
+                                                            <Ban size={15} />
+                                                        </button>
+                                                    )}
+                                                    {activeTab === 'autorizadas' && g.id_convenio === 6
+                                                        && Number(g.sessoes_realizadas) > 0
+                                                        && !(g.status_guia || '').toLowerCase().includes('cancelad') && (
+                                                        <button
+                                                            onClick={() => {
+                                                                const n = Number(g.sessoes_realizadas) || 0;
+                                                                if (window.confirm(
+                                                                    `Cancelar a GUIA AUTORIZADA ${g.guia} no portal IPASGO?\n\n` +
+                                                                    `Ela possui ${n} execução(ões) registrada(s) no hub.\n` +
+                                                                    `Se o portal recusar (ex.: guia em lote faturado), o job ficará com erro e a guia segue intacta.`
+                                                                )) {
+                                                                    solicitarCancelamento([g.id], 'autorizadas');
+                                                                }
+                                                            }}
+                                                            className="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-400/70 hover:text-rose-300 transition-colors"
+                                                            title="Cancelar guia no portal IPASGO — só guias com execução (OP24)"
+                                                        >
+                                                            <Ban size={15} />
+                                                        </button>
                                                     )}
                                                 </div>
                                             </td>

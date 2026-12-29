@@ -10,6 +10,7 @@ import {
     ArrowRight, CheckSquare, RotateCcw, UserPlus, Printer, Loader2, Info, Copy, Check
 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
+import { abrirPdfGuiaIpasgo } from '../utils/guiaPdf';
 
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
@@ -322,14 +323,14 @@ export default function PipelineAgendamentos() {
         }
     };
 
-    const handleImprimirIpasgo = async (id) => {
-        try {
-            const res = await api.post('/agendamentos/imprimir-ipasgo', { agendamento_id: id });
-            alert(res.data.message || "Job OP12 de impressão IPASGO enfileirado!");
-        } catch (error) {
-            console.error(error);
-            alert("Erro ao enviar comando de impressão IPASGO.");
+    // Abre o PDF oficial da guia IPASGO (baixado do portal pela OP12 e
+    // armazenado na hub) para o usuário imprimir na própria impressora.
+    const handleImprimirIpasgo = async (agenda) => {
+        if (!agenda.numero_guia) {
+            alert("Agendamento sem número de guia — não é possível abrir o PDF.");
+            return;
         }
+        await abrirPdfGuiaIpasgo(agenda.numero_guia);
     };
 
     const handleRemoverFalta = async (ids = selectedIds) => {
@@ -782,13 +783,13 @@ export default function PipelineAgendamentos() {
                                                         {(agenda.id_convenio === 6 || agenda.nome_convenio?.toLowerCase().includes('ipasgo')) && (
                                                             <div className="relative group">
                                                                 <button
-                                                                    onClick={() => handleImprimirIpasgo(agenda.id_agendamento)}
+                                                                    onClick={() => handleImprimirIpasgo(agenda)}
                                                                     className="p-1 rounded hover:bg-cyan-500/10 text-cyan-400 transition-colors"
                                                                 >
                                                                     <Printer size={15} />
                                                                 </button>
                                                                 <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 hidden group-hover:block bg-slate-950 text-slate-200 text-[10px] px-2 py-0.5 rounded border border-slate-700 whitespace-nowrap z-20">
-                                                                    Imprimir Guia IPASGO (OP12)
+                                                                    Imprimir Guia IPASGO (PDF)
                                                                 </div>
                                                             </div>
                                                         )}
