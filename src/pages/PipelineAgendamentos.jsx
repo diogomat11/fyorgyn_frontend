@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
 import { abrirPdfGuiaIpasgo } from '../utils/guiaPdf';
+import GuiaNaoCadastradaIcon, { guiaNaoCadastrada } from '../components/GuiaNaoCadastrada';
 
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
@@ -722,7 +723,14 @@ export default function PipelineAgendamentos() {
                                         </td>
                                         <td className="px-3 py-2 text-xs text-slate-300">{agenda.Nome_profissional}</td>
                                         <td className="px-3 py-2 text-xs text-slate-400">{agenda.nome_convenio}</td>
-                                        <td className="px-3 py-2 text-xs text-slate-300">{agenda.numero_guia || '—'}</td>
+                                        <td className="px-3 py-2 text-xs text-slate-300">
+                                            {agenda.numero_guia ? (
+                                                <div className="flex items-center gap-1.5">
+                                                    <span>{agenda.numero_guia}</span>
+                                                    {guiaNaoCadastrada(agenda) && <GuiaNaoCadastradaIcon />}
+                                                </div>
+                                            ) : '—'}
+                                        </td>
                                         <td className="px-3 py-2 text-xs text-slate-300">{agenda.nome_procedimento || agenda.cod_procedimento_aut || '—'}</td>
                                         <td className="px-3 py-2">
                                             <div className="flex items-center gap-1.5">
@@ -737,6 +745,12 @@ export default function PipelineAgendamentos() {
                                                 }`}>
                                                     {agenda.Status}
                                                 </span>
+                                                {agenda.evolucao_registrada && (
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border bg-teal-500/10 text-teal-400 border-teal-500/20"
+                                                        title="Evolução já registrada no portal (Concluído no Evoluir → Confirmado no hub)">
+                                                        Evoluído
+                                                    </span>
+                                                )}
                                                 {isItemProcessing && (
                                                     <span className="text-[10px] text-indigo-400 animate-pulse font-medium flex items-center gap-1">
                                                         <Loader2 className="w-3 h-3 animate-spin" /> Processando...
