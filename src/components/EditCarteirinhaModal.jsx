@@ -6,7 +6,7 @@ import Button from './ui/Button';
 import { Input, Select } from './ui/Input';
 import Card from './ui/Card';
 
-export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, onSave }) {
+export default function EditCarteirinhaModal({ carteirinha, convenios = [], onClose, onSave }) {
     const [formData, setFormData] = useState({
         carteirinha: '',
         paciente: '',
@@ -15,18 +15,30 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
         cid: '',
         cns: '',
         validade_carteirinha: '',
-        status: 'ativo'
+        status: 'ativo',
+        id_convenio: ''
     });
     const [loading, setLoading] = useState(false);
 
+    // O convênio vem do próprio registro; se a lista do usuário não o incluir
+    // (permissão), ele entra como opção extra para o valor não aparecer vazio
+    const opcoesConvenio = React.useMemo(() => {
+        const atual = convenios.find(c => String(c.id_convenio) === String(formData.id_convenio));
+        if (formData.id_convenio && !atual) {
+            return [...convenios, { id_convenio: formData.id_convenio, nome: `Convênio #${formData.id_convenio}` }];
+        }
+        return convenios;
+    }, [convenios, formData.id_convenio]);
+
+    const convenioSelecionado = opcoesConvenio.find(c => String(c.id_convenio) === String(formData.id_convenio));
+
     const isIpasgoSelected = (id) => {
-        if (!id || !convenios) return false;
-        const selected = convenios.find(c => c.id_convenio.toString() === id.toString());
-        return selected?.nome?.toLowerCase().includes('ipasgo');
+        if (!id) return false;
+        return (convenioSelecionado?.nome || '').toLowerCase().includes('ipasgo');
     };
 
     const handleCarteirinhaFormat = (value, id_convenio) => {
-        if (!id_convenio || !convenios) return value;
+        if (!id_convenio) return value;
         const selected = convenios.find(c => c.id_convenio.toString() === id_convenio.toString());
         if (!selected) return value;
 
@@ -53,14 +65,15 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
                 cid: carteirinha.cid || '',
                 cns: carteirinha.cns || '',
                 validade_carteirinha: carteirinha.validade_carteirinha ? String(carteirinha.validade_carteirinha).slice(0, 10) : '',
-                status: carteirinha.status || 'ativo'
+                status: carteirinha.status || 'ativo',
+                id_convenio: carteirinha.id_convenio ? String(carteirinha.id_convenio) : ''
             });
         }
     }, [carteirinha]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const selectedConv = convenios?.find(c => c.id_convenio.toString() === carteirinha.id_convenio?.toString());
+        const selectedConv = convenios?.find(c => c.id_convenio.toString() === formData.id_convenio?.toString());
 
         if (!validateCarteirinhaByConvenio(formData.carteirinha, selectedConv)) {
             const digitos = selectedConv?.digitos_carteirinha;
@@ -87,7 +100,8 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
                 cid: formData.cid || null,
                 cns: formData.cns ? formData.cns.replace(/\D/g, '') : null,
                 validade_carteirinha: formData.validade_carteirinha || null,
-                status: formData.status
+                status: formData.status,
+                id_convenio: formData.id_convenio ? parseInt(formData.id_convenio, 10) : carteirinha.id_convenio
             };
             await api.put(`/carteirinhas/${carteirinha.id}`, payload);
             onSave();
@@ -113,11 +127,27 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
 
                 <form onSubmit={handleSubmit} className="space-y-4">
                     <div>
+                        <label className="block text-sm font-medium text-text-secondary mb-1">Convênio</label>
+                        <Select
+                            value={formData.id_convenio}
+                            onChange={e => setFormData({ ...formData, id_convenio: e.target.value })}
+                            required
+                        >
+                            <option value="">Selecione o convênio</option>
+                            {opcoesConvenio.map(c => (
+                                <option key={c.id_convenio} value={c.id_convenio}>{c.nome}</option>
+                            ))}
+                        </Select>
+                        <p className="mt-1 text-[11px] text-text-secondary/60">
+                            Mudar o convênio revalida o código do beneficiário (IPASGO) no salvar.
+                        </p>
+                    </div>
+                    <div>
                         <label className="block text-sm font-medium text-text-secondary mb-1">Carteirinha</label>
                         <Input
                             type="text"
                             value={formData.carteirinha}
-                            onChange={e => setFormData({ ...formData, carteirinha: handleCarteirinhaFormat(e.target.value, carteirinha.id_convenio) })}
+                            onChange={e => setFormData({ ...formData, carteirinha: handleCarteirinhaFormat(e.target.value, formData.id_convenio) })}
                             required
                             maxLength={25}
                         />
@@ -141,7 +171,7 @@ export default function EditCarteirinhaModal({ carteirinha, convenios, onClose, 
                                 placeholder="123"
                             />
                         </div>
-                        {isIpasgoSelected(carteirinha.id_convenio) && (
+                        {isIpasgoSelected(formData.id_convenio) && (
                             <div>
                                 <label className="block text-sm font-medium text-text-secondary mb-1">Código do Paciente no Convênio *</label>
                                 <Input

@@ -5,6 +5,7 @@ import Pagination from '../components/Pagination';
 import { Search, Calendar, FileText, CheckCircle, XCircle, Clock, AlertCircle, ChevronDown, Filter, Trash2, Network, X, Play, Download, Upload, Edit3, Shield, RefreshCw, Printer, Check, Info, AlertTriangle } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
 import { abrirPdfGuiaIpasgo } from '../utils/guiaPdf';
+import GuiaNaoCadastradaIcon, { guiaNaoCadastrada } from '../components/GuiaNaoCadastrada';
 
 // Design System components matching the app's aesthetic
 import Button from '../components/ui/Button';
@@ -674,9 +675,12 @@ export default function Agendamentos() {
                                     </td>
                                     <td className="px-2 py-1.5">
                                         {agenda.numero_guia ? (
-                                            <span title={`Saldo da guia: ${agenda.saldo_guia ?? '-'}`} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700 cursor-help">
-                                                {agenda.numero_guia}
-                                            </span>
+                                            <div className="flex items-center gap-1.5">
+                                                <span title={`Saldo da guia: ${agenda.saldo_guia ?? '-'}`} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700 cursor-help">
+                                                    {agenda.numero_guia}
+                                                </span>
+                                                {guiaNaoCadastrada(agenda) && <GuiaNaoCadastradaIcon />}
+                                            </div>
                                         ) : (
                                             <span className="text-[10px] text-slate-500">—</span>
                                         )}
@@ -701,14 +705,22 @@ export default function Agendamentos() {
                                         </div>
                                     </td>
                                     <td className="px-2 py-1.5">
-                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium border ${agenda.Status === 'Confirmado' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
-                                            agenda.Status === 'Falta' ? 'bg-red-500/10 text-red-400 border-red-500/20' :
-                                                agenda.Status === 'Faturado' ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
-                                                    agenda.Status === 'Faturamento Solicitado' ? 'bg-purple-500/10 text-purple-400 border-purple-500/20' :
-                                                        'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                                            }`}>
-                                            {agenda.Status}
-                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium border ${agenda.Status === 'Confirmado' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
+                                                agenda.Status === 'Falta' ? 'bg-red-500/10 text-red-400 border-red-500/20' :
+                                                    agenda.Status === 'Faturado' ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
+                                                        agenda.Status === 'Faturamento Solicitado' ? 'bg-purple-500/10 text-purple-400 border-purple-500/20' :
+                                                            'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                                }`}>
+                                                {agenda.Status}
+                                            </span>
+                                            {agenda.evolucao_registrada && (
+                                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium border bg-teal-500/10 text-teal-400 border-teal-500/20"
+                                                    title="Evolução já registrada no portal (Concluído no Evoluir → Confirmado no hub)">
+                                                    Evoluído
+                                                </span>
+                                            )}
+                                        </div>
                                     </td>
                                     <td className="px-2 py-1.5">
                                         {agenda.execucao_status ? (
@@ -898,6 +910,9 @@ export default function Agendamentos() {
                                     />
                                 </div>
                             </div>
+                            <p className="col-span-2 text-xs text-slate-400">
+                                Somente os agendamentos dentro deste período são importados. Deixe em branco para usar o padrão do integrador.
+                            </p>
                         </div>
 
                         <div className="flex justify-end gap-3 mt-6">
