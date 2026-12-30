@@ -248,8 +248,36 @@ export default function Agendamentos() {
                 id_paciente: syncModal.id_paciente || "0",
                 id_integrador: syncModal.id_integrador
             });
-            alert(res.data.message || "Job de sincronização enfileirado com sucesso!");
+            const ids = res.data.job_ids || [res.data.job_id].filter(Boolean);
+            const particoes = res.data.particoes || ids.length || 1;
             setSyncModal(prev => ({ ...prev, isOpen: false }));
+            alert(
+                (particoes > 1
+                    ? `Sincronização particionada em ${particoes} jobs diários (${ids.map(i => '#' + i).join(', ')}).`
+                    : `Job de sincronização #${ids[0]} criado.`)
+                + "\n\nProcessando em background — cada partição leva alguns minutos. "
+                + "Você pode continuar usando o sistema; o painel atualiza automaticamente ao concluir e você acompanha o status em Jobs."
+            );
+            // sinaliza processamento: acompanha os jobs e recarrega ao concluir (não deixa o user no escuro)
+            const inicio = Date.now();
+            const tick = async () => {
+                try {
+                    const estados = await Promise.all(
+                        ids.map(id => api.get(`/jobs/${id}`).then(r => r.data.status).catch(() => null))
+                    );
+                    if (estados.length && estados.every(s => s === 'success')) {
+                        alert('Sincronização da agenda concluída — atualizando o painel.');
+                        loadData();
+                        return;
+                    }
+                    if (estados.length && estados.some(s => s === 'error')) {
+                        alert('A sincronização terminou com erro em pelo menos uma partição — detalhes em Jobs.');
+                        return;
+                    }
+                    if (Date.now() - inicio < 40 * 60 * 1000) setTimeout(tick, 15000);
+                } catch (e) { console.error(e); }
+            };
+            setTimeout(tick, 15000);
             loadData();
         } catch (error) {
             console.error(error);
